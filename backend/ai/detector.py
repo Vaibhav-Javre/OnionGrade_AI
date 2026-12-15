@@ -57,6 +57,7 @@ class OnionDetector:
                 results = self._model.predict(
                     source=image_np,
                     conf=conf_threshold,
+                    iou=0.45,
                     imgsz=imgsz,
                     verbose=False
                 )

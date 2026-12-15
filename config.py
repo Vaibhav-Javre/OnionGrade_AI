@@ -33,7 +33,7 @@ class Config:
 
     # AI Model Paths
     DETECTION_MODEL = os.getenv("DETECTION_MODEL", "models/Yolo26.pt")
-    CLASSIFICATION_MODEL = os.getenv("CLASSIFICATION_MODEL", "models/final_onion_quality_model.keras")
+    CLASSIFICATION_MODEL = os.getenv("CLASSIFICATION_MODEL", "models/Classification.onnx")
     
     DETECTION_MODEL_PATH = os.path.join(BASE_DIR, DETECTION_MODEL)
     CLASSIFICATION_MODEL_PATH = os.path.join(BASE_DIR, CLASSIFICATION_MODEL)

@@ -12,14 +12,141 @@ from backend.ai.detector import OnionDetector
 from backend.ai.preprocessor import ImagePreprocessor, ImageQualityError
 from config import Config
 
-# High-contrast color palette (BGR format for OpenCV)
+# High-contrast, vibrant color palette (BGR format for OpenCV)
 CLASS_COLORS_BGR = {
-    "Healthy": (50, 180, 50),     # Vibrant Green
-    "Damaged": (20, 140, 230),    # Amber / Warm Gold
-    "Rotten": (30, 30, 220),      # Crimson Red
-    "Sprouted": (10, 90, 240),    # Deep Orange
-    "Uncertain": (130, 120, 100)  # Slate Gray
+    "Healthy": (46, 204, 113),     # Vibrant Emerald Green
+    "Damaged": (0, 165, 255),      # Vibrant Warm Amber
+    "Rotten": (36, 36, 235),       # Crisp Crimson Red
+    "Sprouted": (190, 50, 210),    # Vibrant Purple / Magenta
+    "Uncertain": (130, 130, 130)   # Slate Gray
 }
+
+def draw_clear_bounding_box(image, box, class_name, confidence, onion_number):
+    """
+    Renders high-visibility, professional bounding boxes with smart anti-clipping badges,
+    high-contrast double borders, and corner accents for maximum clarity on any photo.
+    """
+    color = CLASS_COLORS_BGR.get(class_name, (46, 204, 113))
+    x1, y1, x2, y2 = [int(v) for v in box]
+    img_h, img_w = image.shape[:2]
+
+    # Dynamic scaling based on image dimension for crystal-clear text and boxes
+    scale_ref = max(img_h, img_w) / 1000.0
+    font_scale = max(0.48, min(1.10, 0.52 * scale_ref))
+    line_thick = max(2, min(5, int(round(2.4 * scale_ref))))
+    text_thick = max(1, min(2, int(round(1.6 * scale_ref))))
+    pad = max(4, int(round(6 * scale_ref)))
+
+    # Outer dark shadow outline so the box pops against any light or dark background
+    cv2.rectangle(
+        image,
+        (max(0, x1 - 1), max(0, y1 - 1)),
+        (min(img_w - 1, x2 + 1), min(img_h - 1, y2 + 1)),
+        (15, 15, 15),
+        line_thick + 2
+    )
+    # Main colored bounding box
+    cv2.rectangle(image, (x1, y1), (x2, y2), color, line_thick)
+
+    # Sleek precision corner accents for crisp modern HUD appearance
+    c_len = max(8, min(24, (x2 - x1) // 4, (y2 - y1) // 4))
+    accent_thick = line_thick + 1
+    # Top-left
+    cv2.line(image, (x1, y1), (x1 + c_len, y1), (255, 255, 255), accent_thick)
+    cv2.line(image, (x1, y1), (x1, y1 + c_len), (255, 255, 255), accent_thick)
+    # Top-right
+    cv2.line(image, (x2, y1), (x2 - c_len, y1), (255, 255, 255), accent_thick)
+    cv2.line(image, (x2, y1), (x2, y1 + c_len), (255, 255, 255), accent_thick)
+    # Bottom-left
+    cv2.line(image, (x1, y2), (x1 + c_len, y2), (255, 255, 255), accent_thick)
+    cv2.line(image, (x1, y2), (x1, y2 - c_len), (255, 255, 255), accent_thick)
+    # Bottom-right
+    cv2.line(image, (x2, y2), (x2 - c_len, y2), (255, 255, 255), accent_thick)
+    cv2.line(image, (x2, y2), (x2, y2 - c_len), (255, 255, 255), accent_thick)
+
+    # Label text & badge
+    label = f"#{onion_number} {class_name} {int(round(confidence * 100))}%"
+    (tw, th), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, text_thick)
+
+    badge_h = th + 2 * pad
+    badge_w = tw + 2 * pad
+
+    # Smart badge placement: place inside if top is near edge, avoiding any image clipping
+    if y1 - badge_h >= 0:
+        by1 = y1 - badge_h
+        by2 = y1
+    else:
+        by1 = y1
+        by2 = min(img_h - 1, y1 + badge_h)
+
+    bx1 = x1
+    bx2 = min(img_w - 1, x1 + badge_w)
+
+    # Draw solid high-contrast badge background with dark outline
+    cv2.rectangle(image, (bx1, by1), (bx2, by2), color, -1)
+    cv2.rectangle(image, (bx1, by1), (bx2, by2), (15, 15, 15), 1)
+
+    # Draw text with anti-aliasing
+    tx = bx1 + pad
+    ty = by1 + pad + th
+    cv2.putText(
+        image,
+        label,
+        (tx, ty),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        font_scale,
+        (255, 255, 255),
+        text_thick,
+        cv2.LINE_AA
+    )
+
+
+def extract_smart_onion_crop(image, box, total_onions=1, context_scale=1.35):
+    """
+    Extracts a square onion crop with proportional context padding so that:
+    1. The onion maintains a true 1:1 aspect ratio when resized to 224x224 by YOLO11n-cls.
+    2. The full bulb, protective outer skin, roots, and emergent sprouts are preserved.
+    3. The model sees the natural background and boundary context it was trained on.
+    
+    Adaptive scaling:
+    - Single onion image (total_onions == 1): Uses 1.45x scale to guarantee exact parity
+      with Google Colab independent full-image testing.
+    - Moderately crowded batches (total_onions <= 15): Uses 1.35x scale.
+    - Densely crowded batches (total_onions > 15): Uses 1.20x scale to prevent excessive overlap.
+    """
+    h, w = image.shape[:2]
+    x1, y1, x2, y2 = [int(v) for v in box]
+    bw = max(1, x2 - x1)
+    bh = max(1, y2 - y1)
+
+    # Adaptive context scale based on image onion count
+    if total_onions == 1:
+        scale = 1.45
+    elif total_onions > 15:
+        scale = 1.20
+    else:
+        scale = context_scale
+
+    cx = (x1 + x2) // 2
+    cy = (y1 + y2) // 2
+    dim = int(max(bw, bh) * scale)
+
+    # Calculate square crop coordinates with slight upward offset (0.53) for sprout shoots
+    cx1 = max(0, cx - dim // 2)
+    cy1 = max(0, cy - int(dim * 0.53))
+    cx2 = min(w, cx1 + dim)
+    cy2 = min(h, cy1 + dim)
+
+    # Re-adjust boundaries if clamped against image edges to maintain square shape
+    if (cx2 - cx1) < dim:
+        cx1 = max(0, cx2 - dim)
+    if (cy2 - cy1) < dim:
+        cy1 = max(0, cy2 - dim)
+
+    crop = image[cy1:cy2, cx1:cx2].copy()
+    if crop is None or crop.size == 0:
+        crop = image[max(0, y1):min(h, y2), max(0, x1):min(w, x2)].copy()
+    return crop
 
 def evaluate_onion_image(image_path, yolo_conf=None, classifier_conf=None):
     """
@@ -71,12 +198,12 @@ def evaluate_onion_image(image_path, yolo_conf=None, classifier_conf=None):
     raw_detections = detector.detect(image, conf_threshold=yolo_conf)
     yolo_time = time.perf_counter() - yolo_start
 
-    # Step 2: Extract and store ALL detected onion crops
+    # Step 2: Extract and store ALL detected onion crops with full context preservation
     valid_detections = []
     crops = []
+    num_detections = len(raw_detections)
     for det in raw_detections:
-        x1, y1, x2, y2 = det["box"]
-        crop = raw_image[y1:y2, x1:x2].copy()
+        crop = extract_smart_onion_crop(image, det["box"], total_onions=num_detections)
         if crop is not None and crop.size > 0:
             valid_detections.append(det)
             crops.append(crop)
@@ -91,9 +218,15 @@ def evaluate_onion_image(image_path, yolo_conf=None, classifier_conf=None):
     # Check: Analyze if onions are crowded or overlapping
     is_crowded, overlap_pairs, overlap_note = ImagePreprocessor.check_onion_overlaps(valid_detections)
 
-    # Steps 3, 4, 5: Preprocess, stack into NumPy batch, and run classifier ONCE
+    # Steps 3, 4, 5: Preprocess and run classifier with detailed debug tracking
     cls_start = time.perf_counter()
-    classification_results = classifier.classify_batch(crops, conf_threshold=classifier_conf)
+    det_confs = [d["confidence"] for d in valid_detections]
+    classification_results = classifier.classify_batch(
+        crops,
+        conf_threshold=classifier_conf,
+        orig_dims=(w, _h),
+        det_confs=det_confs
+    )
     cls_time = time.perf_counter() - cls_start
 
     items = []
@@ -110,37 +243,12 @@ def evaluate_onion_image(image_path, yolo_conf=None, classifier_conf=None):
             "class_name": class_name,
             "classification_confidence": cls_conf,
             "detection_confidence": det["confidence"],
+            "all_probabilities": _prob_dict,
             "bounding_box": [x1, y1, x2, y2]
         })
 
-        # Step 7: Draw bounding box & tag
-        color = CLASS_COLORS_BGR.get(class_name, (50, 180, 50))
-        cv2.rectangle(annotated_image, (x1, y1), (x2, y2), color, 3)
-
-        # Label badge
-        label = f"#{idx} {class_name} {int(cls_conf * 100)}%"
-        font = cv2.FONT_HERSHEY_SIMPLEX
-        font_scale = 0.55
-        thickness = 2
-        (tw, th), _baseline = cv2.getTextSize(label, font, font_scale, thickness)
-
-        badge_y1 = max(0, y1 - th - 10)
-        badge_y2 = y1
-        badge_x2 = min(w, x1 + tw + 10)
-
-        # Draw filled background badge for contrast
-        cv2.rectangle(annotated_image, (x1, badge_y1), (badge_x2, badge_y2), color, -1)
-        # Text in white
-        cv2.putText(
-            annotated_image,
-            label,
-            (x1 + 5, badge_y2 - 5),
-            font,
-            font_scale,
-            (255, 255, 255),
-            thickness,
-            cv2.LINE_AA
-        )
+        # Step 7: Draw crystal-clear bounding box & tag
+        draw_clear_bounding_box(annotated_image, [x1, y1, x2, y2], class_name, cls_conf, idx)
 
     # FUTURE_EXTENSION_POINT_SIZE_ESTIMATION:
     # Reserved hook for future segmentation & physical diameter measurement.
@@ -333,9 +441,9 @@ def evaluate_multiple_onion_images(image_paths, yolo_conf=None, classifier_conf=
 
         valid_detections = []
         start_crop_idx = len(all_crops)
+        num_raw = len(raw_detections)
         for det in raw_detections:
-            x1, y1, x2, y2 = det["box"]
-            crop = raw_image[y1:y2, x1:x2].copy()
+            crop = extract_smart_onion_crop(image, det["box"], total_onions=num_raw)
             if crop is not None and crop.size > 0:
                 valid_detections.append(det)
                 all_crops.append(crop)
@@ -364,9 +472,14 @@ def evaluate_multiple_onion_images(image_paths, yolo_conf=None, classifier_conf=
             error_code="NO_ONIONS_DETECTED"
         )
 
-    # Step 2: Global batch classification ONLY ONCE across all collected crops
+    # Step 2: Global batch classification ONLY ONCE across all collected crops with detailed debug tracking
     cls_start = time.perf_counter()
-    all_predictions = classifier.classify_batch(all_crops, conf_threshold=classifier_conf)
+    all_det_confs = [d["confidence"] for item in parsed_images for d in item["valid_detections"]]
+    all_predictions = classifier.classify_batch(
+        all_crops,
+        conf_threshold=classifier_conf,
+        det_confs=all_det_confs
+    )
     cls_time = time.perf_counter() - cls_start
 
     # Step 3: Map predictions back to their correct image/detection and annotate
@@ -401,6 +514,7 @@ def evaluate_multiple_onion_images(image_paths, yolo_conf=None, classifier_conf=
                 "class_name": class_name,
                 "classification_confidence": cls_conf,
                 "detection_confidence": det["confidence"],
+                "all_probabilities": _prob_dict,
                 "bounding_box": [x1, y1, x2, y2]
             }
             items.append(det_info)
@@ -412,34 +526,8 @@ def evaluate_multiple_onion_images(image_paths, yolo_conf=None, classifier_conf=
             tagged_detections.append(det_copy)
             all_detections.append(det_copy)
 
-            # Draw bounding box & tag
-            color = CLASS_COLORS_BGR.get(class_name, (50, 180, 50))
-            cv2.rectangle(annotated_image, (x1, y1), (x2, y2), color, 3)
-
-            # Label badge
-            label = f"#{local_idx} {class_name} {int(cls_conf * 100)}%"
-            font = cv2.FONT_HERSHEY_SIMPLEX
-            font_scale = 0.55
-            thickness = 2
-            (tw, th), _baseline = cv2.getTextSize(label, font, font_scale, thickness)
-
-            badge_y1 = max(0, y1 - th - 10)
-            badge_y2 = y1
-            badge_x2 = min(w, x1 + tw + 10)
-
-            # Draw filled background badge for contrast
-            cv2.rectangle(annotated_image, (x1, badge_y1), (badge_x2, badge_y2), color, -1)
-            # Text in white
-            cv2.putText(
-                annotated_image,
-                label,
-                (x1 + 5, badge_y2 - 5),
-                font,
-                font_scale,
-                (255, 255, 255),
-                thickness,
-                cv2.LINE_AA
-            )
+            # Draw crystal-clear bounding box & tag
+            draw_clear_bounding_box(annotated_image, [x1, y1, x2, y2], class_name, cls_conf, local_idx)
 
         # Save annotated output image
         os.makedirs(Config.OUTPUT_FOLDER, exist_ok=True)

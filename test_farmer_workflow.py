@@ -25,7 +25,9 @@ class FarmerWorkflowEndToEndTests(unittest.TestCase):
                 uid = f.user_id
                 from backend.models.evaluation import EvaluationItem, EvaluationImage
                 from backend.models.transaction import ProcurementTransaction
+                from backend.models.inventory import InventoryItem
                 OfficerFarmer.query.filter_by(farmer_id=fid).delete()
+                InventoryItem.query.filter_by(farmer_id=fid).delete()
                 for ev in Evaluation.query.filter_by(farmer_id=fid).all():
                     ProcurementTransaction.query.filter_by(evaluation_id=ev.id).delete()
                     EvaluationItem.query.filter_by(evaluation_id=ev.id).delete()

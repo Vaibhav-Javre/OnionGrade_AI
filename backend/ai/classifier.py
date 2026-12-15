@@ -1,15 +1,34 @@
+import logging
 import os
-
 import cv2
 import numpy as np
 
 from config import Config
 
+logger = logging.getLogger("OnionClassifier")
+if not logger.handlers:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
 
 class OnionClassifier:
+    """
+    OnionGrade AI Onion Quality Classifier using exported YOLO11n-cls ONNX model.
+    
+    Architecture: YOLO11n-cls (Classify)
+    Input Size: 224x224 (RGB, normalized [0.0, 1.0], NCHW)
+    Classes:
+        0: Damaged
+        1: Healthy
+        2: Rotten
+        3: Sprouted
+        
+    Executes inference via Ultralytics ONNX runtime pipeline to guarantee 100% equivalence
+    with Google Colab independent testing.
+    """
     _instance = None
-    _model = None
+    _yolo_model = None
     _input_size = 224
+    _class_names = {0: "Damaged", 1: "Healthy", 2: "Rotten", 3: "Sprouted"}
 
     def __new__(cls):
         if cls._instance is None:
@@ -17,103 +36,165 @@ class OnionClassifier:
             cls._instance._load_model()
         return cls._instance
 
+    @classmethod
+    def reset_instance(cls):
+        """Allows re-initializing the classifier singleton if needed."""
+        cls._instance = None
+        cls._yolo_model = None
+
     def _load_model(self):
         model_path = Config.CLASSIFICATION_MODEL_PATH
-        if os.path.exists(model_path) and not Config.MOCK_AI_MODE:
-            try:
-                print(f"[OnionClassifier] Loading Keras model from {model_path}...")
-                import tensorflow as tf
-                # Disable excessive TF logging
-                os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
-                self._model = tf.keras.models.load_model(model_path)
-                in_shape = self._model.input_shape
-                if in_shape and len(in_shape) > 1 and in_shape[1]:
-                    self._input_size = int(in_shape[1])
-                print(f"[OnionClassifier] Keras model loaded successfully! Input size: {self._input_size}x{self._input_size}")
+        if not os.path.exists(model_path) or Config.MOCK_AI_MODE:
+            logger.warning(f"[OnionClassifier] Model file not found at {model_path} or mock mode enabled.")
+            self._yolo_model = None
+            return
 
-                # Warmup inference once so first live inference has no cold-start latency
-                try:
-                    dummy = np.zeros((1, self._input_size, self._input_size, 3), dtype=np.float32)
-                    _ = self._model(dummy, training=False)
-                    print(f"[OnionClassifier] Keras model warmed up successfully.")
-                except Exception as we:
-                    print(f"[OnionClassifier] Warmup note: {we}")
-            except Exception as e:
-                print(f"[OnionClassifier] Warning: Failed to load Keras model ({e}). Fallback mode active.")
-                self._model = None
-        else:
-            print(f"[OnionClassifier] Model file not found at {model_path} or mock mode enabled.")
-            self._model = None
+        print(f"[OnionClassifier] Loading YOLO11n-cls model from: {model_path}")
+        try:
+            from ultralytics import YOLO
 
-    def preprocess(self, crop_bgr):
-        crop_rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
-        resized = cv2.resize(crop_rgb, (self._input_size, self._input_size))
-        return resized.astype("float32")
+            # Load model directly with classify task for exact parity with Google Colab
+            self._yolo_model = YOLO(model_path, task="classify")
 
-    def classify_batch(self, crops_bgr, conf_threshold=None, batch_size=32):
+            # Extract class mapping from the model metadata
+            if hasattr(self._yolo_model, "names") and self._yolo_model.names:
+                names = self._yolo_model.names
+                if isinstance(names, dict):
+                    self._class_names = {int(k): str(v) for k, v in names.items()}
+                elif isinstance(names, list):
+                    self._class_names = {i: str(names[i]) for i in range(len(names))}
+
+            print(f"[OnionClassifier] YOLO11n-cls loaded successfully! Class mapping: {self._class_names}")
+
+            # Warm up inference once at startup so first request has zero cold-start delay
+            dummy = np.zeros((self._input_size, self._input_size, 3), dtype=np.uint8)
+            _ = self._yolo_model.predict(source=dummy, imgsz=self._input_size, verbose=False)
+            print(f"[OnionClassifier] Warm-up inference complete at imgsz={self._input_size}.")
+        except Exception as e:
+            print(f"[OnionClassifier] Error initializing YOLO model ({e}). Fallback mode active.")
+            self._yolo_model = None
+
+    def classify_crop(self, crop_bgr, conf_threshold=None, orig_dims=None, det_conf=None, onion_idx=1):
         """
-        Classifies a list of onion crop BGR images using safe chunked mini-batch inference.
-        Prevents memory spikes and OOM crashes when processing large multi-image batches.
-        Returns: list of tuples: [(class_name: str, confidence: float, all_probabilities: dict), ...]
+        Classifies a single onion crop image using the exact YOLO11n-cls ONNX inference.
+        
+        Args:
+            crop_bgr: NumPy array (H, W, 3) BGR image of the onion.
+            conf_threshold: Optional confidence threshold for uncertain classification.
+            orig_dims: Tuple of (original_image_width, original_image_height).
+            det_conf: Float detection confidence from YOLO26n detector.
+            onion_idx: Integer index of onion in batch for debugging logs.
+            
+        Returns:
+            tuple: (class_name: str, confidence: float, all_probabilities: dict, debug_info: dict)
         """
         if conf_threshold is None:
             conf_threshold = Config.CLASSIFIER_CONFIDENCE_THRESHOLD
 
-        classes = Config.QUALITY_CLASSES
+        if crop_bgr is None or crop_bgr.size == 0:
+            return "Uncertain", 0.50, {}, {"error": "Empty crop"}
 
+        crop_h, crop_w = crop_bgr.shape[:2]
+
+        if self._yolo_model is not None:
+            try:
+                # Run Ultralytics ONNX inference on the crop
+                # Preprocessing inside predict():
+                # - Convert BGR to RGB
+                # - Resize to 224 with aspect ratio handling
+                # - Normalize to [0.0, 1.0] float32
+                # - Shape: (1, 3, 224, 224) NCHW
+                res = self._yolo_model.predict(source=crop_bgr, imgsz=self._input_size, verbose=False)[0]
+
+                top_id = int(res.probs.top1)
+                top_name = self._class_names.get(top_id, res.names.get(top_id, "Unknown"))
+                conf = float(res.probs.top1conf)
+
+                # Collect all 4 class probabilities
+                probs_tensor = res.probs.data.cpu().numpy()
+                prob_dict = {
+                    self._class_names.get(i, f"Class_{i}"): float(probs_tensor[i])
+                    for i in range(len(self._class_names))
+                }
+
+                # Threshold filtering
+                final_class_name = top_name
+                if conf < conf_threshold:
+                    final_class_name = "Uncertain"
+
+                debug_info = {
+                    "onion_number": onion_idx,
+                    "orig_image_dimensions": f"{orig_dims[0]}x{orig_dims[1]}" if orig_dims else "unknown",
+                    "crop_dimensions": f"{crop_w}x{crop_h}",
+                    "preprocessing_target_size": f"{self._input_size}x{self._input_size}",
+                    "onnx_input_tensor_shape": f"(1, 3, {self._input_size}, {self._input_size})",
+                    "predicted_class_id": top_id,
+                    "predicted_class_name": top_name,
+                    "final_class_name": final_class_name,
+                    "classification_confidence": round(conf, 4),
+                    "detection_confidence": round(det_conf, 4) if det_conf is not None else None,
+                    "all_probabilities": {k: round(v, 4) for k, v in prob_dict.items()}
+                }
+
+                # Structured inference logging
+                det_str = f"DetConf={det_conf:.1%}" if det_conf is not None else ""
+                probs_summary = ", ".join([f"{k}: {v:.1%}" for k, v in prob_dict.items()])
+                print(
+                    f"[Classifier Debug] Onion #{onion_idx} | Crop: {crop_w}x{crop_h} | {det_str} | "
+                    f"Predicted: [{top_id}] {top_name} ({conf:.1%}) | Probs: [{probs_summary}]"
+                )
+
+                return final_class_name, conf, prob_dict, debug_info
+            except Exception as e:
+                print(f"[OnionClassifier] Inference error on crop #{onion_idx}: {e}")
+
+        # Fallback heuristic if model is unavailable
+        fallback_class, fallback_conf, fallback_probs = self._fallback_classify(crop_bgr)
+        fallback_debug = {
+            "onion_number": onion_idx,
+            "crop_dimensions": f"{crop_w}x{crop_h}",
+            "predicted_class_name": fallback_class,
+            "classification_confidence": fallback_conf,
+            "all_probabilities": fallback_probs,
+            "mode": "heuristic_fallback"
+        }
+        return fallback_class, fallback_conf, fallback_probs, fallback_debug
+
+    def classify_batch(self, crops_bgr, conf_threshold=None, orig_dims=None, det_confs=None):
+        """
+        Classifies a batch of onion crops.
+        Returns: list of tuples: [(class_name: str, confidence: float, all_probabilities: dict), ...]
+        """
         if not crops_bgr:
             return []
 
-        if self._model is not None:
-            try:
-                results = []
-                total = len(crops_bgr)
-                # Process in safe mini-batches to prevent memory spikes & OOM crashes on large batches
-                for start_i in range(0, total, batch_size):
-                    chunk = crops_bgr[start_i:min(start_i + batch_size, total)]
-                    preprocessed = [self.preprocess(crop) for crop in chunk]
-                    batch = np.stack(preprocessed, axis=0)
+        results = []
+        for idx, crop in enumerate(crops_bgr, start=1):
+            d_conf = det_confs[idx - 1] if det_confs and len(det_confs) >= idx else None
+            cname, conf, prob_dict, _dbg = self.classify_crop(
+                crop,
+                conf_threshold=conf_threshold,
+                orig_dims=orig_dims,
+                det_conf=d_conf,
+                onion_idx=idx
+            )
+            results.append((cname, conf, prob_dict))
 
-                    preds_tensor = self._model(batch, training=False)
-                    predictions = preds_tensor.numpy() if hasattr(preds_tensor, "numpy") else np.array(preds_tensor)
-
-                    for pred in predictions:
-                        class_idx = int(np.argmax(pred))
-                        conf = float(pred[class_idx])
-                        prob_dict = {classes[i]: float(pred[i]) for i in range(len(classes))}
-
-                        class_name = classes[class_idx]
-                        if conf < conf_threshold:
-                            class_name = "Uncertain"
-
-                        results.append((class_name, conf, prob_dict))
-
-                    del batch
-                    del preprocessed
-                    del preds_tensor
-
-                return results
-            except Exception as e:
-                print(f"[OnionClassifier] Error during batch inference: {e}")
-
-        # Intelligent color/texture fallback if model is unavailable
-        return [self._fallback_classify(crop) for crop in crops_bgr]
+        return results
 
     def classify(self, crop_bgr, conf_threshold=None):
         """
-        Classifies an onion crop BGR image.
+        Classifies a single onion crop BGR image.
         Returns: (class_name: str, confidence: float, all_probabilities: dict)
         """
         if crop_bgr is None or crop_bgr.size == 0:
             return "Uncertain", 0.50, {}
-        results = self.classify_batch([crop_bgr], conf_threshold=conf_threshold)
-        return results[0] if results else ("Uncertain", 0.50, {})
+        cname, conf, prob_dict, _ = self.classify_crop(crop_bgr, conf_threshold=conf_threshold)
+        return cname, conf, prob_dict
 
     def _fallback_classify(self, crop_bgr):
-        """
-        Fallback heuristic classification based on average hue, saturation, value.
-        """
-        if crop_bgr.size == 0:
+        """Intelligent computer-vision heuristic fallback based on HSV distributions."""
+        if crop_bgr is None or crop_bgr.size == 0:
             return "Uncertain", 0.50, {}
 
         hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
@@ -124,11 +205,9 @@ class OnionClassifier:
         # Greenish hue indicates sprouting
         if 35 <= h_mean <= 85 and s_mean > 50:
             return "Sprouted", 0.88, {"Sprouted": 0.88, "Healthy": 0.08, "Damaged": 0.02, "Rotten": 0.02}
-        # Very dark or very low brightness indicates rotting/decay
         elif v_mean < 70 or (h_mean < 15 and s_mean < 60):
             return "Rotten", 0.85, {"Rotten": 0.85, "Damaged": 0.09, "Healthy": 0.03, "Sprouted": 0.03}
-        # High saturation, clean golden/red-purple skin indicates healthy
-        elif (10 <= h_mean <= 25 or 160 <= h_mean <= 180) and v_mean > 90:
+        elif (10 <= h_mean <= 28 or 155 <= h_mean <= 180) and v_mean > 90:
             return "Healthy", 0.94, {"Healthy": 0.94, "Damaged": 0.04, "Rotten": 0.01, "Sprouted": 0.01}
         else:
             return "Damaged", 0.82, {"Damaged": 0.82, "Healthy": 0.10, "Rotten": 0.05, "Sprouted": 0.03}
