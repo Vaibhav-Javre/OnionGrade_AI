@@ -3,9 +3,21 @@
 let selectedFarmer = null;
 let uploadedFiles = []; // Array of File objects
 let currentEvaluationId = null;
+let currentProcurementId = null;
 let currentEvaluationData = null;
 let donutChart = null;
 let barChart = null;
+
+// Geo-Tagged Procurement Evidence State
+let evidencePhotos = [];
+let evidenceSummary = null;
+let pendingEvidenceRetries = [];
+let lastGpsFix = null;
+let evidenceMapInstance = null;
+let evCameraStream = null;
+let evCameraFacingMode = "environment";
+const MAX_GPS_ACCURACY_METERS = 500;
+const WARN_GPS_ACCURACY_METERS = 100;
 
 // Human Review & AI Confidence State
 const CONFIDENCE_THRESHOLD = 0.50; // 50% Threshold per specification
@@ -37,6 +49,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initDragAndDrop();
   initCameraCapture();
   initEvaluationActions();
+  restoreActiveEvaluationSession();
 });
 
 // Step 1: Farmer Search & Selection (Only within Officer's My Farmers list)
@@ -139,14 +152,34 @@ function selectFarmerByIndex(idx) {
   if (farmer) selectFarmer(farmer);
 }
 
-function selectFarmer(farmer) {
+async function selectFarmer(farmer) {
   selectedFarmer = farmer;
   const card = document.getElementById("selectedFarmerCard");
   const details = document.getElementById("selectedFarmerDetails");
   const hiddenInput = document.getElementById("selectedFarmerId");
 
+  // Step 1: Start procurement session & obtain unique Procurement ID
+  currentProcurementId = null;
+  try {
+    const startRes = await fetch("/api/officer/procurement/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ farmer_id: farmer.farmer_id })
+    });
+    const startData = await startRes.json();
+    if (startRes.ok && startData.success && startData.procurement_id) {
+      currentProcurementId = startData.procurement_id;
+    }
+  } catch (err) {
+    console.warn("Could not pre-assign procurement_id:", err);
+  }
+
   if (card && details && hiddenInput) {
     hiddenInput.value = farmer.farmer_id;
+    const procBadgeHtml = currentProcurementId
+      ? `<span class="badge" style="background: #0f5132; color: #ffffff; font-family: monospace; font-weight: 800; font-size: 0.85rem;">Procurement ID: ${currentProcurementId}</span>`
+      : `<span class="badge badge-info" style="font-size: 0.78rem;">Procurement ID will be assigned on evaluation</span>`;
+
     details.innerHTML = `
       <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem;">
         <div style="flex: 1; min-width: 280px;">
@@ -154,6 +187,7 @@ function selectFarmer(farmer) {
             <h4 style="color: var(--primary-green); font-size: 1.15rem; margin: 0; font-weight: 800;">${farmer.name}</h4>
             <span class="badge badge-info" style="font-family: monospace; font-weight: 700; font-size: 0.85rem;">${farmer.farmer_id}</span>
             <span class="badge badge-success" style="font-size: 0.75rem;">✓ Registered Farmer</span>
+            ${procBadgeHtml}
           </div>
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.4rem 1.25rem; font-size: 0.85rem; color: var(--text-dark); margin-top: 0.4rem;">
             <div><b>📞 Mobile:</b> ${farmer.phone || "N/A"}</div>
@@ -164,7 +198,7 @@ function selectFarmer(farmer) {
             <div><b>State:</b> ${farmer.state || "Maharashtra"}</div>
           </div>
           <div style="margin-top: 0.6rem; font-size: 0.78rem; color: #166534; background: rgba(34, 197, 94, 0.12); padding: 0.3rem 0.65rem; border-radius: 4px; display: inline-block;">
-            ✓ Farmer profile loaded from registry. Ready for onion image evaluation & procurement batch.
+            ✓ Farmer profile loaded from registry. Ready for onion image evaluation &amp; procurement batch.
           </div>
         </div>
         <button type="button" class="btn btn-sm btn-secondary" onclick="clearSelectedFarmer()">Change Farmer</button>
@@ -182,6 +216,7 @@ function selectFarmer(farmer) {
 
 function clearSelectedFarmer() {
   selectedFarmer = null;
+  currentProcurementId = null;
   const hiddenInput = document.getElementById("selectedFarmerId");
   if (hiddenInput) hiddenInput.value = "";
   document.getElementById("selectedFarmerCard").style.display = "none";
@@ -387,6 +422,9 @@ async function startEvaluation() {
 
   const formData = new FormData();
   formData.append("farmer_id", selectedFarmer.farmer_id);
+  if (currentProcurementId) {
+    formData.append("procurement_id", currentProcurementId);
+  }
   uploadedFiles.forEach(file => {
     formData.append("images", file);
   });
@@ -452,8 +490,18 @@ async function startEvaluation() {
 // Step 4: Display AI Review Screen
 function displayAIResults(data) {
   currentEvaluationId = data.evaluation_id;
+  currentProcurementId = data.procurement_id || currentProcurementId || `OG-2026-${String(data.evaluation_id).padStart(4, "0")}`;
   currentEvaluationData = data;
+  selectedFarmer = data.farmer || selectedFarmer;
   const res = data.results;
+
+  // Persist active draft evaluation for refresh recovery (Error Handling #8)
+  try {
+    sessionStorage.setItem("active_eval_id", String(currentEvaluationId));
+    const url = new URL(window.location.href);
+    url.searchParams.set("eval_id", String(currentEvaluationId));
+    window.history.replaceState({}, "", url.toString());
+  } catch (e) {}
 
   document.getElementById("evaluationWizard").style.display = "none";
   const reviewSection = document.getElementById("evaluationReviewSection");
@@ -461,8 +509,14 @@ function displayAIResults(data) {
   reviewSection.scrollIntoView({ behavior: "smooth" });
 
   // Update indicators
+  document.getElementById("step1Indicator").classList.add("completed");
   document.getElementById("step2Indicator").classList.add("completed");
   document.getElementById("step3Indicator").classList.add("active");
+
+  const procBadge = document.getElementById("resProcurementIdBadge");
+  if (procBadge) {
+    procBadge.textContent = `Procurement ID: ${currentProcurementId}`;
+  }
 
   // Overlapping Onions Advisory Banner
   const advisoryBanner = document.getElementById("resOverlappingAdvisoryBanner");
@@ -536,6 +590,9 @@ function displayAIResults(data) {
   // Initialize and Render Human Review Table with AI Confidence & Override controls
   initHumanReviewState(res.detections || []);
   renderHumanReviewTable();
+
+  // Initialize Step 3: Geo-Tagged Procurement Evidence Verification
+  initProcurementEvidenceSection(data);
 }
 
 function setupMultiAngleTabs(res) {
@@ -621,9 +678,25 @@ async function confirmAndSubmitReport() {
     return;
   }
 
+  // Enforce Mandatory Step 7 Validation on client before network call
+  if (!isSubmissionReady()) {
+    const msg = getSubmissionBlockReason();
+    showToast(msg, "error");
+    const evSection = document.getElementById("procurementEvidenceSection");
+    if (evSection) evSection.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+
   const confirmBtn = document.getElementById("confirmReportBtn");
-  confirmBtn.disabled = true;
-  confirmBtn.innerHTML = `<span>Generating Official ReportLab PDF...</span>`;
+  const bottomBtn = document.getElementById("confirmReportBottomBtn");
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.innerHTML = `<span>Generating Official ReportLab PDF...</span>`;
+  }
+  if (bottomBtn) {
+    bottomBtn.disabled = true;
+    bottomBtn.innerHTML = `<span>Submitting Report...</span>`;
+  }
 
   try {
     const langRadio = document.querySelector('input[name="reportLanguage"]:checked');
@@ -648,16 +721,36 @@ async function confirmAndSubmitReport() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
+
+    if (res.status === 401) {
+      showToast("Your procurement session has expired. Please log in again — your saved evaluation will remain intact.", "error");
+      updateSubmissionValidationUI();
+      return;
+    }
+
     const data = await res.json();
 
     if (!res.ok || !data.success) {
       showToast(data.error || "Failed to confirm report.", "error");
-      confirmBtn.disabled = false;
-      confirmBtn.innerHTML = "✓ Confirm & Submit Report";
+      if (data.evidence_summary) {
+        evidenceSummary = data.evidence_summary;
+        renderProcurementEvidenceUI();
+      }
+      updateSubmissionValidationUI();
       return;
     }
 
-    // Success! Show confirmation modal with language information
+    // Clear active draft recovery state once submitted
+    try {
+      sessionStorage.removeItem("active_eval_id");
+      const url = new URL(window.location.href);
+      url.searchParams.delete("eval_id");
+      window.history.replaceState({}, "", url.toString());
+    } catch (e) {}
+
+    // Success! Show confirmation modal with Procurement ID, Report ID, and language
+    const procConfirmEl = document.getElementById("confirmedProcurementId");
+    if (procConfirmEl) procConfirmEl.textContent = data.procurement_id || currentProcurementId || "--";
     document.getElementById("confirmedReportId").textContent = data.report_id;
     const finalLang = data.language || chosenLang;
     const langLabels = {
@@ -692,26 +785,42 @@ async function confirmAndSubmitReport() {
 
   } catch (err) {
     showToast("Error confirming evaluation: " + err.message, "error");
-    confirmBtn.disabled = false;
-    confirmBtn.innerHTML = "✓ Confirm & Submit Report";
+    updateSubmissionValidationUI();
   }
 }
 
 function resetEvaluation() {
   currentEvaluationId = null;
+  currentProcurementId = null;
   currentEvaluationData = null;
+  evidencePhotos = [];
+  evidenceSummary = null;
+  pendingEvidenceRetries = [];
   selectedReportLanguage = "en";
+  try {
+    sessionStorage.removeItem("active_eval_id");
+    const url = new URL(window.location.href);
+    url.searchParams.delete("eval_id");
+    window.history.replaceState({}, "", url.toString());
+  } catch (e) {}
+
   const enRadio = document.querySelector('input[name="reportLanguage"][value="en"]');
   if (enRadio) enRadio.checked = true;
   const confirmBtn = document.getElementById("confirmReportBtn");
   if (confirmBtn) {
-    confirmBtn.disabled = false;
-    confirmBtn.innerHTML = "✓ Confirm & Submit Report";
+    confirmBtn.disabled = true;
+    confirmBtn.innerHTML = "✓ Submit Report";
+  }
+  const bottomBtn = document.getElementById("confirmReportBottomBtn");
+  if (bottomBtn) {
+    bottomBtn.disabled = true;
+    bottomBtn.innerHTML = "✓ Submit Procurement Report";
   }
   clearAllSelectedImages();
   document.getElementById("evaluationReviewSection").style.display = "none";
   document.getElementById("evaluationWizard").style.display = "block";
-  document.getElementById("step3Indicator").classList.remove("active");
+  document.getElementById("step4Indicator").classList.remove("active");
+  document.getElementById("step3Indicator").classList.remove("active", "completed");
   document.getElementById("step2Indicator").classList.add("active");
   document.getElementById("evaluationWizard").scrollIntoView({ behavior: "smooth" });
 }
@@ -1641,3 +1750,857 @@ function recalculateEvaluationMetrics() {
 }
 
 
+
+// =========================================================
+// GEO-TAGGED PROCUREMENT EVIDENCE & VERIFICATION ENGINE
+// =========================================================
+
+async function restoreActiveEvaluationSession() {
+  const urlParams = new URLSearchParams(window.location.search);
+  let draftId = urlParams.get("eval_id");
+  if (!draftId) {
+    try {
+      draftId = sessionStorage.getItem("active_eval_id");
+    } catch (e) {}
+  }
+  if (!draftId) return;
+
+  try {
+    const res = await fetch(`/api/officer/evaluate/${encodeURIComponent(draftId)}`);
+    if (res.status === 401) {
+      showToast("Session expired. Please log in again to resume your evaluation.", "warning");
+      return;
+    }
+    if (!res.ok) {
+      try { sessionStorage.removeItem("active_eval_id"); } catch (e) {}
+      return;
+    }
+    const data = await res.json();
+    if (!data.success) return;
+
+    if (data.status === "confirmed") {
+      try { sessionStorage.removeItem("active_eval_id"); } catch (e) {}
+      return;
+    }
+
+    displayAIResults(data);
+    showToast(`Restored active procurement ${data.procurement_id} after page reload.`, "info");
+  } catch (err) {
+    console.warn("Could not restore draft evaluation:", err);
+  }
+}
+
+function initProcurementEvidenceSection(data) {
+  evidencePhotos = data.evidence_photos || [];
+  evidenceSummary = data.evidence_summary || {
+    status: "Evidence Pending",
+    is_valid: false,
+    photo_count: 0,
+    valid_photo_count: 0,
+    consent_confirmed: false,
+    procurement_id: currentProcurementId,
+    missing_requirements: [
+      "Procurement evidence is mandatory. Please capture at least one geo-tagged photograph of the farmer with the onion lot before submitting the report."
+    ],
+    checks: {
+      has_photos: false,
+      gps_recorded: false,
+      gps_accuracy_valid: false,
+      timestamps_recorded: false,
+      files_and_hashes_valid: false,
+      procurement_id_matched: Boolean(currentProcurementId),
+      consent_confirmed: false
+    }
+  };
+  pendingEvidenceRetries = [];
+
+  const procTextEl = document.getElementById("evProcurementIdText");
+  if (procTextEl) procTextEl.textContent = currentProcurementId || "--";
+  const sumProcEl = document.getElementById("evSummaryProcId");
+  if (sumProcEl) sumProcEl.textContent = currentProcurementId || "--";
+
+  const consentCb = document.getElementById("evidenceConsentCheckbox");
+  if (consentCb) {
+    consentCb.checked = Boolean(evidenceSummary.consent_confirmed);
+  }
+
+  renderProcurementEvidenceUI();
+  renderPendingRetriesQueue();
+  updateSubmissionValidationUI();
+
+  // Attempt proactive non-blocking GPS check so officer sees live location status early
+  acquireCurrentGpsLocation(false);
+}
+
+async function onEvidenceConsentChange() {
+  const cb = document.getElementById("evidenceConsentCheckbox");
+  const consent = Boolean(cb && cb.checked);
+  if (!currentEvaluationId) return;
+
+  try {
+    const res = await fetch(`/api/officer/evaluate/${currentEvaluationId}/evidence/consent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ consent_confirmed: consent })
+    });
+    if (res.status === 401) {
+      showToast("Procurement session expired. Please log in again.", "error");
+      return;
+    }
+    const data = await res.json();
+    if (res.ok && data.success) {
+      evidenceSummary = data.evidence_summary;
+      renderProcurementEvidenceUI();
+      updateSubmissionValidationUI();
+    }
+  } catch (err) {
+    showToast("Failed to save consent status: " + err.message, "error");
+  }
+}
+
+function getFreshGpsPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject({ code: "UNSUPPORTED", message: "Geolocation API is not supported by this browser or device." });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude, accuracy } = pos.coords;
+        if (
+          typeof latitude !== "number" ||
+          typeof longitude !== "number" ||
+          isNaN(latitude) ||
+          isNaN(longitude) ||
+          (latitude === 0 && longitude === 0)
+        ) {
+          reject({ code: "INVALID_COORDS", message: "Device returned invalid GPS coordinates. Please retry." });
+          return;
+        }
+        resolve({
+          latitude,
+          longitude,
+          accuracy_meters: typeof accuracy === "number" && accuracy > 0 ? accuracy : 9999,
+          timestamp: new Date().toISOString()
+        });
+      },
+      (err) => {
+        if (err.code === 1) {
+          reject({
+            code: "PERMISSION_DENIED",
+            message: "GPS location permission was denied. Please enable Location access in browser settings and click Retry GPS."
+          });
+        } else if (err.code === 2) {
+          reject({
+            code: "POSITION_UNAVAILABLE",
+            message: "GPS signal is currently unavailable. Please move outdoors or enable device GPS and retry."
+          });
+        } else if (err.code === 3) {
+          reject({
+            code: "TIMEOUT",
+            message: "GPS acquisition timed out. Please ensure location services are enabled and retry."
+          });
+        } else {
+          reject({ code: "GPS_ERROR", message: err.message || "Unable to obtain GPS location." });
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0
+      }
+    );
+  });
+}
+
+async function acquireCurrentGpsLocation(showFeedback = true) {
+  updateGpsBannerState("acquiring", "Acquiring Device GPS Coordinates...", "Requesting high-accuracy location fix from your device...");
+  updateModalGpsStatus("acquiring", "Acquiring GPS...");
+
+  try {
+    const fix = await getFreshGpsPosition();
+    lastGpsFix = fix;
+
+    if (fix.accuracy_meters > MAX_GPS_ACCURACY_METERS) {
+      const msg = `GPS accuracy insufficient (±${Math.round(fix.accuracy_meters)} m). Maximum allowed is ${MAX_GPS_ACCURACY_METERS} m. Move to an open area and click Retry GPS.`;
+      updateGpsBannerState("error", "GPS Accuracy Insufficient", msg);
+      updateModalGpsStatus("error", `Low Accuracy (±${Math.round(fix.accuracy_meters)}m) — Retry`);
+      if (showFeedback) showToast(msg, "warning");
+      return null;
+    }
+
+    const latStr = fix.latitude.toFixed(6);
+    const lonStr = fix.longitude.toFixed(6);
+    const accStr = `±${fix.accuracy_meters.toFixed(1)} m`;
+
+    if (fix.accuracy_meters > WARN_GPS_ACCURACY_METERS) {
+      updateGpsBannerState(
+        "warn",
+        `GPS Acquired (Moderate Accuracy ${accStr})`,
+        `Coordinates: ${latStr}, ${lonStr} • Accuracy: ${accStr}. For best results, capture outdoors.`
+      );
+    } else {
+      updateGpsBannerState(
+        "verified",
+        `GPS Location Verified (${accStr})`,
+        `Coordinates: ${latStr}, ${lonStr} • High-accuracy GPS ready for photographic evidence.`
+      );
+    }
+    updateModalGpsStatus("verified", `📍 GPS Ready (${latStr}, ${lonStr} • ${accStr})`);
+    if (showFeedback) showToast(`GPS location acquired: ${latStr}, ${lonStr} (${accStr})`, "success");
+    return fix;
+  } catch (err) {
+    lastGpsFix = null;
+    updateGpsBannerState("error", "GPS Location Unavailable", err.message);
+    updateModalGpsStatus("error", "⚠️ GPS Required — Click Retry GPS");
+    if (showFeedback) showToast(err.message, "error");
+    return null;
+  }
+}
+
+function updateGpsBannerState(state, title, detail) {
+  const banner = document.getElementById("gpsStatusBanner");
+  const icon = document.getElementById("gpsStatusIcon");
+  const titleEl = document.getElementById("gpsStatusTitle");
+  const detailEl = document.getElementById("gpsStatusDetail");
+  if (!banner || !icon || !titleEl || !detailEl) return;
+
+  if (state === "verified") {
+    banner.style.background = "#ecfdf5";
+    banner.style.borderColor = "#10b981";
+    icon.textContent = "✅";
+    titleEl.style.color = "#065f46";
+    detailEl.style.color = "#047857";
+  } else if (state === "error") {
+    banner.style.background = "#fef2f2";
+    banner.style.borderColor = "#ef4444";
+    icon.textContent = "⚠️";
+    titleEl.style.color = "#991b1b";
+    detailEl.style.color = "#7f1d1d";
+  } else {
+    banner.style.background = "#fffbeb";
+    banner.style.borderColor = "#fde68a";
+    icon.textContent = state === "acquiring" ? "🛰️" : "📍";
+    titleEl.style.color = "#92400e";
+    detailEl.style.color = "#78350f";
+  }
+  titleEl.textContent = title;
+  detailEl.textContent = detail;
+}
+
+function updateModalGpsStatus(state, text) {
+  const el = document.getElementById("evModalGpsStatus");
+  if (!el) return;
+  if (state === "verified") {
+    el.style.color = "#86efac";
+  } else if (state === "error") {
+    el.style.color = "#fca5a5";
+  } else {
+    el.style.color = "#fde68a";
+  }
+  el.textContent = text;
+}
+
+async function openEvidenceCameraModal() {
+  const consentCb = document.getElementById("evidenceConsentCheckbox");
+  if (!consentCb || !consentCb.checked) {
+    showToast("Please inform the farmer and confirm privacy consent checkbox before opening the camera.", "warning");
+    if (consentCb) consentCb.focus();
+    return;
+  }
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast(
+      "Live device camera (getUserMedia) is unavailable in this browser context. Please use HTTPS or localhost with camera permissions enabled.",
+      "error"
+    );
+    return;
+  }
+
+  const modal = document.getElementById("evidenceCameraModal");
+  if (!modal) return;
+  modal.style.display = "flex";
+
+  const procEl = document.getElementById("evModalProcId");
+  if (procEl) procEl.textContent = currentProcurementId || "--";
+  const countEl = document.getElementById("evModalCapturedCount");
+  if (countEl) countEl.textContent = evidencePhotos.length;
+
+  acquireCurrentGpsLocation(false);
+  await startEvidenceCameraStream();
+}
+
+async function startEvidenceCameraStream() {
+  stopEvidenceCameraStream();
+  const video = document.getElementById("evCameraVideo");
+  const errOverlay = document.getElementById("evCameraErrorOverlay");
+  const errText = document.getElementById("evCameraErrorText");
+  if (!video) return;
+
+  if (errOverlay) errOverlay.style.display = "none";
+
+  try {
+    evCameraStream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: evCameraFacingMode },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
+      audio: false
+    });
+    video.srcObject = evCameraStream;
+    await video.play();
+  } catch (err) {
+    try {
+      evCameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      video.srcObject = evCameraStream;
+      await video.play();
+    } catch (fallbackErr) {
+      let msg = "Unable to access device camera.";
+      if (fallbackErr.name === "NotAllowedError" || fallbackErr.name === "PermissionDeniedError") {
+        msg = "Camera permission was denied. Please allow camera access in browser settings and click Retry Camera Access.";
+      } else if (fallbackErr.name === "NotFoundError" || fallbackErr.name === "DevicesNotFoundError") {
+        msg = "No camera device found. Connect a camera to capture live procurement evidence.";
+      } else {
+        msg = `Camera error: ${fallbackErr.message}`;
+      }
+      if (errOverlay && errText) {
+        errText.textContent = msg;
+        errOverlay.style.display = "flex";
+      }
+      showToast(msg, "error");
+    }
+  }
+}
+
+function stopEvidenceCameraStream() {
+  if (evCameraStream) {
+    evCameraStream.getTracks().forEach(t => {
+      try { t.stop(); } catch (e) {}
+    });
+    evCameraStream = null;
+  }
+  const video = document.getElementById("evCameraVideo");
+  if (video) video.srcObject = null;
+}
+
+function closeEvidenceCameraModal() {
+  stopEvidenceCameraStream();
+  const modal = document.getElementById("evidenceCameraModal");
+  if (modal) modal.style.display = "none";
+}
+
+function toggleEvidenceCameraFacingMode() {
+  evCameraFacingMode = evCameraFacingMode === "environment" ? "user" : "environment";
+  startEvidenceCameraStream();
+}
+
+async function captureGeoTaggedEvidence() {
+  const video = document.getElementById("evCameraVideo");
+  const canvas = document.getElementById("evCameraCanvas");
+  const flash = document.getElementById("evCameraFlash");
+  const snapBtn = document.getElementById("snapEvidenceBtn");
+  const labelSelect = document.getElementById("evPhotoLabelSelect");
+
+  if (!video || !canvas || video.videoWidth === 0 || video.videoHeight === 0) {
+    showToast("Camera feed is not ready yet. Please allow camera access and wait a moment.", "warning");
+    return;
+  }
+
+  if (snapBtn) {
+    snapBtn.disabled = true;
+    snapBtn.textContent = "🛰️ Acquiring GPS & Uploading...";
+  }
+
+  try {
+    // 1. Capture live camera frame immediately
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    if (flash) {
+      flash.style.opacity = "0.85";
+      setTimeout(() => { flash.style.opacity = "0"; }, 100);
+    }
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) {
+      showToast("Failed to capture camera frame. Please try again.", "error");
+      return;
+    }
+
+    // 2. Automatically acquire current GPS coordinates & timestamp (never fabricate!)
+    const gpsFix = await acquireCurrentGpsLocation(false);
+    if (!gpsFix) {
+      showToast("Photograph was NOT saved because valid GPS location could not be obtained. Please enable GPS/Location and retry.", "error");
+      return;
+    }
+
+    const captureTimestamp = new Date().toISOString();
+    const photoLabel = labelSelect ? labelSelect.value : "Farmer & Onion Lot Evidence";
+    const filename = `evidence_${currentProcurementId || currentEvaluationId}_${Date.now()}.jpg`;
+
+    const captureItem = {
+      blob,
+      filename,
+      procurement_id: currentProcurementId,
+      latitude: gpsFix.latitude,
+      longitude: gpsFix.longitude,
+      accuracy_meters: gpsFix.accuracy_meters,
+      capture_timestamp: captureTimestamp,
+      photo_label: photoLabel
+    };
+
+    await uploadCapturedEvidenceItem(captureItem);
+  } finally {
+    if (snapBtn) {
+      snapBtn.disabled = false;
+      snapBtn.textContent = "📸 Capture Evidence";
+    }
+  }
+}
+
+async function uploadCapturedEvidenceItem(item, retryIndex = null) {
+  if (!currentEvaluationId) return false;
+
+  const formData = new FormData();
+  formData.append("photo", item.blob, item.filename);
+  formData.append("procurement_id", item.procurement_id || currentProcurementId || "");
+  formData.append("latitude", String(item.latitude));
+  formData.append("longitude", String(item.longitude));
+  formData.append("accuracy_meters", String(item.accuracy_meters));
+  formData.append("capture_timestamp", item.capture_timestamp);
+  formData.append("photo_label", item.photo_label || "Farmer & Onion Lot Evidence");
+  formData.append("capture_source", "live_camera");
+  formData.append("consent_confirmed", "true");
+
+  try {
+    const res = await fetch(`/api/officer/evaluate/${currentEvaluationId}/evidence`, {
+      method: "POST",
+      body: formData
+    });
+
+    if (res.status === 401) {
+      if (retryIndex === null) pendingEvidenceRetries.push(item);
+      renderPendingRetriesQueue();
+      updateSubmissionValidationUI();
+      showToast("Session expired during upload. Your captured photo is held safely in the retry queue — log in and retry.", "error");
+      return false;
+    }
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      if (res.status >= 500 && retryIndex === null) {
+        pendingEvidenceRetries.push(item);
+        renderPendingRetriesQueue();
+      }
+      showToast(data.error || "Evidence upload failed.", "error");
+      updateSubmissionValidationUI();
+      return false;
+    }
+
+    // Success: remove from retry queue if retrying
+    if (retryIndex !== null) {
+      pendingEvidenceRetries.splice(retryIndex, 1);
+      renderPendingRetriesQueue();
+    }
+
+    evidencePhotos = data.evidence_photos || [];
+    evidenceSummary = data.evidence_summary || evidenceSummary;
+
+    const countEl = document.getElementById("evModalCapturedCount");
+    if (countEl) countEl.textContent = evidencePhotos.length;
+
+    // Advance recommended label automatically for convenience
+    const labelSelect = document.getElementById("evPhotoLabelSelect");
+    if (labelSelect && evidencePhotos.length < labelSelect.options.length) {
+      labelSelect.selectedIndex = evidencePhotos.length;
+    }
+
+    renderProcurementEvidenceUI();
+    updateSubmissionValidationUI();
+    showToast(`✓ Geo-tagged photograph #${evidencePhotos.length} saved & verified!`, "success");
+    return true;
+  } catch (err) {
+    // Network error / offline: retain in retry queue
+    if (retryIndex === null) {
+      pendingEvidenceRetries.push(item);
+    }
+    renderPendingRetriesQueue();
+    updateSubmissionValidationUI();
+    showToast("Network connection lost during photo upload. Photo retained below — click Retry Upload when connected.", "error");
+    return false;
+  }
+}
+
+function renderPendingRetriesQueue() {
+  const container = document.getElementById("evidenceRetryQueue");
+  if (!container) return;
+
+  if (!pendingEvidenceRetries || pendingEvidenceRetries.length === 0) {
+    container.style.display = "none";
+    container.innerHTML = "";
+    return;
+  }
+
+  container.style.display = "block";
+  container.innerHTML = `
+    <div style="font-weight: 800; color: #991b1b; font-size: 0.9rem; margin-bottom: 0.5rem;">
+      ⚠️ ${pendingEvidenceRetries.length} Captured Photograph(s) Pending Upload Retry
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+      ${pendingEvidenceRetries.map((it, idx) => `
+        <div style="display: flex; justify-content: space-between; align-items: center; background: #ffffff; border: 1px solid #fecaca; padding: 0.55rem 0.75rem; border-radius: 6px; flex-wrap: wrap; gap: 0.5rem;">
+          <div style="font-size: 0.82rem;">
+            <b>${it.photo_label}</b> • Lat: ${it.latitude.toFixed(6)}, Lon: ${it.longitude.toFixed(6)} (±${it.accuracy_meters.toFixed(1)}m)
+          </div>
+          <div style="display: flex; gap: 0.4rem;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="retryEvidenceUpload(${idx})">↻ Retry Upload</button>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="discardRetryItem(${idx})">Discard</button>
+          </div>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+async function retryEvidenceUpload(idx) {
+  const item = pendingEvidenceRetries[idx];
+  if (!item) return;
+  await uploadCapturedEvidenceItem(item, idx);
+}
+
+function discardRetryItem(idx) {
+  pendingEvidenceRetries.splice(idx, 1);
+  renderPendingRetriesQueue();
+  updateSubmissionValidationUI();
+}
+
+async function removeEvidencePhoto(photoId, reopenCamera = false) {
+  if (!currentEvaluationId || !photoId) return;
+  try {
+    const res = await fetch(`/api/officer/evaluate/${currentEvaluationId}/evidence/${encodeURIComponent(photoId)}`, {
+      method: "DELETE"
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showToast(data.error || "Could not remove photograph.", "error");
+      return;
+    }
+    evidencePhotos = data.evidence_photos || [];
+    evidenceSummary = data.evidence_summary || evidenceSummary;
+    renderProcurementEvidenceUI();
+    updateSubmissionValidationUI();
+    showToast("Photograph removed.", "info");
+    if (reopenCamera) {
+      openEvidenceCameraModal();
+    }
+  } catch (err) {
+    showToast("Error removing photograph: " + err.message, "error");
+  }
+}
+
+function renderProcurementEvidenceUI() {
+  const countBadge = document.getElementById("evTotalCountBadge");
+  const headerBadge = document.getElementById("evidenceHeaderStatusBadge");
+  const sumCount = document.getElementById("evSummaryCount");
+  const sumLocBadge = document.getElementById("evSummaryLocationBadge");
+  const grid = document.getElementById("evidenceCardsGrid");
+
+  const count = evidencePhotos.length;
+  const status = (evidenceSummary && evidenceSummary.status) || "Evidence Pending";
+
+  if (countBadge) countBadge.textContent = `${count} Photograph${count === 1 ? "" : "s"} Captured`;
+  if (sumCount) sumCount.textContent = String(count);
+
+  if (headerBadge) {
+    if (status === "Evidence Verified") {
+      headerBadge.className = "badge badge-success";
+      headerBadge.textContent = "✓ Evidence Verified";
+    } else if (status === "Evidence Incomplete") {
+      headerBadge.className = "badge badge-warning";
+      headerBadge.textContent = "⚠️ Evidence Incomplete";
+    } else {
+      headerBadge.className = "badge badge-warning";
+      headerBadge.textContent = "Mandatory Step";
+    }
+  }
+
+  if (sumLocBadge) {
+    if (status === "Evidence Verified") {
+      sumLocBadge.className = "badge badge-success";
+      sumLocBadge.textContent = "✓ Location Status: Verified";
+    } else if (status === "Evidence Incomplete") {
+      sumLocBadge.className = "badge badge-warning";
+      sumLocBadge.textContent = "⚠️ Location Status: Incomplete";
+    } else {
+      sumLocBadge.className = "badge badge-warning";
+      sumLocBadge.textContent = "⚠️ Location Status: Pending";
+    }
+  }
+
+  if (grid) {
+    if (count === 0) {
+      grid.innerHTML = `
+        <div style="grid-column: 1 / -1; text-align: center; padding: 2rem 1rem; color: var(--text-muted); border: 1.5px dashed #cbd5e1; border-radius: var(--radius-md); background: #ffffff;">
+          <div style="font-size: 1.75rem; margin-bottom: 0.35rem;">📷</div>
+          <div style="font-weight: 700; color: var(--text-dark);">No procurement evidence captured yet</div>
+          <div style="font-size: 0.82rem; margin-top: 0.25rem;">
+            Confirm farmer consent above and click <b>Capture Geo-Tagged Photo (Live Camera)</b> to capture at least one photograph with GPS verification.
+          </div>
+        </div>
+      `;
+    } else {
+      grid.innerHTML = evidencePhotos.map((ev, idx) => `
+        <div class="card" style="margin-bottom: 0; border: 1.5px solid #bbf7d0; overflow: hidden;">
+          <div style="background: #ecfdf5; padding: 0.55rem 0.85rem; border-bottom: 1px solid #d1fae5; display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-weight: 800; font-size: 0.85rem; color: #065f46;">Photograph ${idx + 1}</span>
+            <span class="badge badge-success" style="font-size: 0.7rem;">✓ GPS Recorded</span>
+          </div>
+          <div style="background: #0f172a; height: 190px; display: flex; align-items: center; justify-content: center; overflow: hidden;">
+            <img src="${ev.image_url}" alt="Evidence ${idx + 1}" style="width: 100%; height: 100%; object-fit: cover;">
+          </div>
+          <div style="padding: 0.85rem; font-size: 0.8rem; display: flex; flex-direction: column; gap: 0.3rem;">
+            <div style="font-weight: 700; color: var(--primary-dark);">${ev.photo_label || "Farmer & Onion Lot"}</div>
+            <div style="font-family: monospace; font-size: 0.75rem; color: var(--text-muted);">ID: ${ev.photo_id}</div>
+            <div><b>Latitude:</b> ${ev.latitude !== null ? ev.latitude.toFixed(6) : "--"}</div>
+            <div><b>Longitude:</b> ${ev.longitude !== null ? ev.longitude.toFixed(6) : "--"}</div>
+            <div><b>GPS Accuracy:</b> ±${ev.accuracy_meters !== null ? ev.accuracy_meters.toFixed(1) : "--"} m</div>
+            <div><b>Date and Time:</b> ${ev.capture_timestamp_formatted || ev.capture_timestamp || "--"}</div>
+            <div style="font-family: monospace; font-size: 0.7rem; color: #475569;" title="${ev.sha256_hash}">
+              <b>SHA-256:</b> ${ev.sha256_hash ? ev.sha256_hash.slice(0, 20) + "..." : "--"}
+            </div>
+            ${!ev.is_locked ? `
+              <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid #e2e8f0;">
+                <button type="button" class="btn btn-sm btn-outline" style="flex: 1; font-size: 0.75rem;" onclick="removeEvidencePhoto('${ev.photo_id}', true)">↻ Retake</button>
+                <button type="button" class="btn btn-sm btn-secondary" style="flex: 1; font-size: 0.75rem; color: #b91c1c;" onclick="removeEvidencePhoto('${ev.photo_id}', false)">🗑️ Remove</button>
+              </div>
+            ` : `<div style="margin-top: 0.4rem; color: #065f46; font-weight: 700;">🔒 Locked with Submitted Report</div>`}
+          </div>
+        </div>
+      `).join("");
+    }
+  }
+
+  renderOfficerEvidenceMap();
+}
+
+function renderOfficerEvidenceMap() {
+  const mapSection = document.getElementById("officerEvidenceMapSection");
+  const mapDiv = document.getElementById("officerEvidenceMap");
+  const osmLink = document.getElementById("officerOsmLink");
+  if (!mapSection || !mapDiv) return;
+
+  const validCoords = evidencePhotos.filter(p => p.latitude !== null && p.longitude !== null);
+  if (validCoords.length === 0) {
+    mapSection.style.display = "none";
+    return;
+  }
+
+  mapSection.style.display = "block";
+  const first = validCoords[0];
+  if (osmLink) {
+    osmLink.href = `https://www.openstreetmap.org/?mlat=${first.latitude}&mlon=${first.longitude}#map=16/${first.latitude}/${first.longitude}`;
+  }
+
+  if (typeof L === "undefined") {
+    mapDiv.innerHTML = `
+      <div style="height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 1rem; color: #334155;">
+        <div style="font-weight: 700; margin-bottom: 0.25rem;">📍 Recorded GPS Coordinates</div>
+        <div style="font-family: monospace;">Lat: ${first.latitude.toFixed(6)}, Lon: ${first.longitude.toFixed(6)} (±${first.accuracy_meters.toFixed(1)} m)</div>
+      </div>`;
+    return;
+  }
+
+  try {
+    if (evidenceMapInstance) {
+      evidenceMapInstance.remove();
+      evidenceMapInstance = null;
+    }
+    evidenceMapInstance = L.map(mapDiv).setView([first.latitude, first.longitude], 16);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19
+    }).addTo(evidenceMapInstance);
+
+    const bounds = [];
+    validCoords.forEach((p, idx) => {
+      const marker = L.marker([p.latitude, p.longitude]).addTo(evidenceMapInstance);
+      marker.bindPopup(`<b>Photograph ${idx + 1}</b><br>${p.photo_label}<br>±${p.accuracy_meters.toFixed(1)} m`);
+      L.circle([p.latitude, p.longitude], {
+        radius: Math.min(p.accuracy_meters || 30, 500),
+        color: "#0f5132",
+        fillColor: "#10b981",
+        fillOpacity: 0.15
+      }).addTo(evidenceMapInstance);
+      bounds.push([p.latitude, p.longitude]);
+    });
+
+    if (bounds.length > 1) {
+      evidenceMapInstance.fitBounds(bounds, { padding: [25, 25] });
+    }
+    setTimeout(() => {
+      if (evidenceMapInstance) evidenceMapInstance.invalidateSize();
+    }, 150);
+  } catch (e) {
+    console.warn("Map render note:", e);
+  }
+}
+
+function isSubmissionReady() {
+  return Boolean(
+    currentEvaluationId &&
+    currentProcurementId &&
+    evidenceSummary &&
+    evidenceSummary.is_valid &&
+    pendingEvidenceRetries.length === 0
+  );
+}
+
+function getSubmissionBlockReason() {
+  if (!currentEvaluationId) return "Complete the AI onion quality evaluation first.";
+  if (pendingEvidenceRetries.length > 0) return "One or more captured evidence photos failed to upload. Please retry or discard failed uploads first.";
+  if (!evidenceSummary || evidenceSummary.photo_count === 0) {
+    return "Procurement evidence is mandatory. Please capture at least one geo-tagged photograph of the farmer with the onion lot before submitting the report.";
+  }
+  if (!evidenceSummary.consent_confirmed) {
+    return "Please confirm the farmer privacy notice and consent checkbox before submitting the report.";
+  }
+  if (evidenceSummary.missing_requirements && evidenceSummary.missing_requirements.length > 0) {
+    return evidenceSummary.missing_requirements[0];
+  }
+  return "Procurement evidence verification is incomplete.";
+}
+
+function updateSubmissionValidationUI() {
+  const ready = isSubmissionReady();
+  const topBtn = document.getElementById("confirmReportBtn");
+  const bottomBtn = document.getElementById("confirmReportBottomBtn");
+  const bar = document.getElementById("submissionValidationBar");
+  const titleEl = document.getElementById("submissionValidationTitle");
+  const msgEl = document.getElementById("submissionValidationMessage");
+  const checklistEl = document.getElementById("submissionChecklist");
+
+  if (topBtn) {
+    topBtn.disabled = !ready;
+    topBtn.innerHTML = ready ? "✓ Confirm & Submit Report" : "🔒 Submit Report (Evidence Required)";
+    topBtn.title = ready ? "Submit official procurement report" : getSubmissionBlockReason();
+  }
+  if (bottomBtn) {
+    bottomBtn.disabled = !ready;
+    bottomBtn.innerHTML = ready ? "✓ Submit Procurement Report" : "🔒 Submit Report (Evidence Required)";
+  }
+
+  const step3 = document.getElementById("step3Indicator");
+  const step4 = document.getElementById("step4Indicator");
+  if (step3 && step4) {
+    if (ready) {
+      step3.classList.add("completed");
+      step4.classList.add("active");
+    } else {
+      step3.classList.remove("completed");
+      step3.classList.add("active");
+      step4.classList.remove("active");
+    }
+  }
+
+  if (bar && titleEl && msgEl) {
+    if (ready) {
+      bar.style.background = "#ecfdf5";
+      bar.style.borderColor = "#10b981";
+      titleEl.style.color = "#065f46";
+      titleEl.innerHTML = `<span>✅</span> All Requirements Verified — Ready for Final Submission`;
+      msgEl.style.color = "#047857";
+      msgEl.textContent = `${evidenceSummary.photo_count} geo-tagged evidence photograph(s) attached to Procurement ID ${currentProcurementId}.`;
+    } else {
+      bar.style.background = "#fef2f2";
+      bar.style.borderColor = "#fca5a5";
+      titleEl.style.color = "#b91c1c";
+      titleEl.innerHTML = `<span>⚠️</span> Submission Locked — Mandatory Evidence Required`;
+      msgEl.style.color = "#7f1d1d";
+      msgEl.textContent = getSubmissionBlockReason();
+    }
+  }
+
+  if (checklistEl) {
+    const checks = (evidenceSummary && evidenceSummary.checks) || {};
+    const items = [
+      { ok: Boolean(currentEvaluationId), label: "AI Evaluation Complete" },
+      { ok: Boolean(checks.consent_confirmed), label: "Farmer Consent" },
+      { ok: Boolean(checks.has_photos), label: "≥1 Live Photo" },
+      { ok: Boolean(checks.gps_recorded && checks.gps_accuracy_valid), label: "GPS Verified" },
+      { ok: Boolean(checks.procurement_id_matched) && pendingEvidenceRetries.length === 0, label: "Upload & ID Verified" }
+    ];
+    checklistEl.innerHTML = items.map(it => `
+      <span style="padding: 0.2rem 0.55rem; border-radius: 999px; font-weight: 700; background: ${it.ok ? '#dcfce7' : '#fee2e2'}; color: ${it.ok ? '#166534' : '#991b1b'}; border: 1px solid ${it.ok ? '#86efac' : '#fecaca'};">
+        ${it.ok ? '✓' : '✕'} ${it.label}
+      </span>
+    `).join("");
+  }
+}
+
+async function uploadDemoEvidencePhoto() {
+  if (!currentEvaluationId) {
+    showToast("No active evaluation found.", "error");
+    return;
+  }
+
+  const demoBtn = document.getElementById("demoEvidenceBtn");
+  if (demoBtn) {
+    demoBtn.disabled = true;
+    demoBtn.textContent = "Uploading Demo Photo...";
+  }
+
+  try {
+    const payload = {};
+    if (lastGpsFix && lastGpsFix.latitude && lastGpsFix.longitude) {
+      payload.latitude = lastGpsFix.latitude;
+      payload.longitude = lastGpsFix.longitude;
+      payload.accuracy_meters = lastGpsFix.accuracy_meters;
+    }
+
+    const res = await fetch(`/api/officer/evaluate/${currentEvaluationId}/evidence/demo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+
+    if (res.status === 401) {
+      showToast("Session expired. Please log in again.", "error");
+      return;
+    }
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showToast(data.error || "Failed to upload demo evidence.", "error");
+      return;
+    }
+
+    // Automatically mark consent checkbox checked & update GPS banner
+    const consentCb = document.getElementById("evidenceConsentCheckbox");
+    if (consentCb) consentCb.checked = true;
+
+    evidencePhotos = data.evidence_photos || [];
+    evidenceSummary = data.evidence_summary || evidenceSummary;
+
+    if (data.evidence && data.evidence.latitude !== null && data.evidence.longitude !== null) {
+      updateGpsBannerState(
+        "verified",
+        `Demo GPS Location Verified (±${data.evidence.accuracy_meters} m)`,
+        `Coordinates: ${data.evidence.latitude.toFixed(6)}, ${data.evidence.longitude.toFixed(6)} • Presentation Demo Evidence attached.`
+      );
+    }
+
+    renderProcurementEvidenceUI();
+    updateSubmissionValidationUI();
+    showToast(`✓ Demo geo-tagged photograph #${evidencePhotos.length} uploaded! You can now submit the report.`, "success");
+  } catch (err) {
+    showToast("Error uploading demo evidence: " + err.message, "error");
+  } finally {
+    if (demoBtn) {
+      demoBtn.disabled = false;
+      demoBtn.textContent = "🧪 Use Demo Geo-Tagged Photo";
+    }
+  }
+}

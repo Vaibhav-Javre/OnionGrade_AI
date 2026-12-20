@@ -290,6 +290,14 @@ def government_search():
     user = get_current_user()
     return render_template("government/search.html", user=user)
 
+
+@views_bp.route("/government/evidence")
+@login_required
+@role_required("government", "admin")
+def government_evidence():
+    user = get_current_user()
+    return render_template("government/evidence.html", user=user)
+
 # Media file serving (protected)
 @views_bp.route("/outputs/<path:filename>")
 @login_required
@@ -305,4 +313,16 @@ def upload_file(filename):
         if not user or user.role not in ("government", "admin"):
             flash("Unauthorized access to verification documents.", "danger")
             return redirect(url_for("views.home"))
+    if norm_path.startswith("evidence/"):
+        # Direct access to raw evidence paths is restricted; enforce per-evaluation RBAC via evidence_bp
+        from backend.models.evidence import ProcurementEvidence
+        from backend.routes.evidence import _authorize_evidence_access
+        user = get_current_user()
+        ev = ProcurementEvidence.query.filter_by(file_path=norm_path).first()
+        if not ev:
+            flash("Evidence photograph not found.", "danger")
+            return redirect(url_for("views.home"))
+        allowed, err_resp = _authorize_evidence_access(ev, user)
+        if not allowed:
+            return err_resp
     return send_from_directory(Config.UPLOAD_FOLDER, filename)

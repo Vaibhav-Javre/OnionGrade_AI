@@ -150,11 +150,17 @@
     </div>
 
     <!-- Footer Actions -->
-    <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #e2e8f0; padding-top: 1rem;">
-      <span style="font-size: 0.8rem; color: #64748b;" id="modalAuditTimestamp"></span>
-      <a id="modalPdfLink" href="#" target="_blank" class="btn btn-primary btn-sm">
-        📄 Download Certified PDF
-      </a>
+    <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #e2e8f0; padding-top: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+      <div>
+        <span style="font-size: 0.8rem; color: #64748b;" id="modalAuditTimestamp"></span>
+        <span id="modalTxnEvidenceBadge" class="badge" style="margin-left: 0.5rem;"></span>
+      </div>
+      <div style="display: flex; gap: 0.5rem;">
+        <a id="modalReviewEvidenceLink" href="#" class="btn btn-outline btn-sm">📷 Review Evidence</a>
+        <a id="modalPdfLink" href="#" target="_blank" class="btn btn-primary btn-sm">
+          📄 Download Certified PDF
+        </a>
+      </div>
     </div>
 
   </div>
@@ -288,6 +294,16 @@ function viewTxnDetails(idx) {
   document.getElementById("modalTotalPayout").textContent = `₹${t.economics.total_payout.toLocaleString()}`;
 
   document.getElementById("modalAuditTimestamp").textContent = `Audit Logged: ${t.created_at}`;
+  const evSt = t.evidence_status || "Evidence Pending";
+  const evBadge = document.getElementById("modalTxnEvidenceBadge");
+  if (evBadge) {
+    evBadge.textContent = `${evSt} (${t.evidence_count || 0} photos)`;
+    evBadge.className = `badge ${evSt === "Evidence Verified" ? "badge-success" : (evSt === "Evidence Incomplete" ? "badge-grade-rej" : "badge-warning")}`;
+  }
+  const evLink = document.getElementById("modalReviewEvidenceLink");
+  if (evLink) {
+    evLink.href = `/government/evidence?search=${encodeURIComponent(t.procurement_id || t.report_id)}`;
+  }
   document.getElementById("modalPdfLink").href = `/reports/download/Onion_Report_${t.report_id}.pdf`;
 
   document.getElementById("txnDetailModal").style.display = "flex";

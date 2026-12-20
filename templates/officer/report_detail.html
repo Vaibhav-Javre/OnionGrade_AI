@@ -15,6 +15,7 @@
       Official Report: <span style="color: var(--primary-green);">{{ evaluation.report_id or evaluation.id }}</span>
     </h1>
     <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.4rem; flex-wrap: wrap;">
+      <span class="badge" style="background: #0f5132; color: #ffffff; font-family: monospace; font-weight: 700;">Procurement ID: {{ evaluation.procurement_id or ('OG-HIST-%04d'|format(evaluation.id)) }}</span>
       <span class="badge badge-success">Status: Confirmed & Digitally Certified</span>
       {% set rep_lang = evaluation.report_language or 'en' %}
       {% if rep_lang == 'mr' %}
@@ -364,6 +365,46 @@
     </p>
   </div>
 </div>
+
+<!-- Geo-Tagged Procurement Evidence Section -->
+<div class="card" style="margin-top: 1.5rem; border: 1.5px solid #bbf7d0;">
+  <div class="card-header" style="background: #ecfdf5; border-bottom: 1px solid #d1fae5; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+    <div>
+      <h3 style="margin: 0; color: var(--primary-dark);">📷 Geo-Tagged Procurement Evidence</h3>
+      <span style="font-size: 0.8rem; color: #065f46;">
+        Procurement ID: <b style="font-family: monospace;">{{ evaluation.procurement_id or ('OG-HIST-%04d'|format(evaluation.id)) }}</b> • {{ evaluation.evidence_photos|length }} Photograph(s) Attached
+      </span>
+    </div>
+    {% set ev_st = evaluation.evidence_verification_status or ('Evidence Verified' if evaluation.evidence_photos|length > 0 else 'Evidence Pending') %}
+    <span class="badge {{ 'badge-success' if ev_st == 'Evidence Verified' else 'badge-warning' }}">{{ ev_st }}</span>
+  </div>
+  <div class="card-body">
+    {% if evaluation.evidence_photos and evaluation.evidence_photos|length > 0 %}
+    <div id="officerDetailEvidenceMap" style="height: 220px; width: 100%; border-radius: var(--radius-md); border: 1px solid #cbd5e1; margin-bottom: 1.25rem; background: #e2e8f0; z-index: 1;"></div>
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 1rem;">
+      {% for ev in evaluation.evidence_photos %}
+      <div class="card" style="margin-bottom: 0; border: 1px solid #cbd5e1; overflow: hidden;">
+        <div style="background: #ecfdf5; padding: 0.45rem 0.75rem; font-weight: 700; font-size: 0.82rem; color: #065f46; display: flex; justify-content: space-between;">
+          <span>Photograph {{ loop.index }}</span>
+          <span style="font-family: monospace; font-size: 0.72rem;">{{ ev.photo_id }}</span>
+        </div>
+        <div style="height: 180px; background: #0f172a;">
+          <img src="/api/evidence/{{ ev.photo_id }}/image" alt="Evidence {{ loop.index }}" style="width: 100%; height: 100%; object-fit: cover;">
+        </div>
+        <div style="padding: 0.75rem; font-size: 0.8rem; line-height: 1.5;">
+          <div><b>Label:</b> {{ ev.photo_label or 'Farmer & Onion Lot' }}</div>
+          <div><b>GPS:</b> {{ '%.6f'|format(ev.latitude) }}, {{ '%.6f'|format(ev.longitude) }} (±{{ '%.1f'|format(ev.accuracy_meters) }} m)</div>
+          <div><b>Captured:</b> {{ ev.capture_timestamp.strftime('%d/%m/%Y %I:%M:%S %p UTC') if ev.capture_timestamp else 'N/A' }}</div>
+          <div style="font-family: monospace; font-size: 0.7rem; color: #475569;" title="{{ ev.sha256_hash }}"><b>SHA-256:</b> {{ ev.sha256_hash[:20] }}...</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p style="color: var(--text-muted); margin: 0;">No geo-tagged evidence photographs attached to this historical record.</p>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}
@@ -411,6 +452,23 @@
     {{ evaluation.rotten_count }},
     {{ evaluation.sprouted_count }}
   );
+
+    const evPoints = [
+      {% for ev in evaluation.evidence_photos %}
+      { lat: {{ ev.latitude }}, lon: {{ ev.longitude }}, acc: {{ ev.accuracy_meters }}, label: {{ (ev.photo_label or 'Evidence') | tojson }} },
+      {% endfor %}
+    ];
+    const mapDiv = document.getElementById("officerDetailEvidenceMap");
+    if (mapDiv && evPoints.length > 0 && typeof L !== "undefined") {
+      try {
+        const m = L.map(mapDiv).setView([evPoints[0].lat, evPoints[0].lon], 16);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(m);
+        evPoints.forEach((pt, idx) => {
+          L.marker([pt.lat, pt.lon]).addTo(m).bindPopup(`<b>Photo ${idx + 1}</b><br>${pt.label}<br>±${pt.acc.toFixed(1)} m`);
+          L.circle([pt.lat, pt.lon], { radius: Math.min(pt.acc || 30, 500), color: "#0f5132", fillOpacity: 0.15 }).addTo(m);
+        });
+      } catch (e) {}
+    }
 });
 
   function toggleQuantityEdit() {

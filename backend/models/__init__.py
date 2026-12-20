@@ -1,5 +1,6 @@
 from backend.models.audit import AuditLog
 from backend.models.evaluation import Evaluation, EvaluationItem
+from backend.models.evidence import ProcurementEvidence
 from backend.models.farmer import FarmerProfile
 from backend.models.inventory import InventoryItem, InventoryMovement, InventorySetting
 from backend.models.market import MarketPrice
@@ -19,6 +20,7 @@ __all__ = [
     "MarketPrice",
     "OfficerFarmer",
     "OfficerProfile",
+    "ProcurementEvidence",
     "ProcurementTransaction",
     "Report",
     "User"

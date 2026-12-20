@@ -72,7 +72,7 @@
     <table class="data-table">
       <thead>
         <tr>
-          <th>Report Code</th>
+          <th>Report / Proc. ID</th>
           <th>Assessment Date</th>
           <th>Farmer Profile</th>
           <th>Mandi Officer</th>
@@ -80,12 +80,13 @@
           <th>Bulbs</th>
           <th>Grade Breakdown</th>
           <th>Overall Standard</th>
+          <th>Evidence Status</th>
           <th>Rate / Payout</th>
           <th>Actions</th>
         </tr>
       </thead>
       <tbody id="reportsTableBody">
-        <tr><td colspan="10" style="text-align: center; padding: 2.5rem;">Loading quality assessment reports...</td></tr>
+        <tr><td colspan="11" style="text-align: center; padding: 2.5rem;">Loading quality assessment reports...</td></tr>
       </tbody>
     </table>
   </div>
@@ -141,6 +142,15 @@
     </div>
 
     <!-- Footer Actions -->
+    <div style="margin-bottom: 1.5rem; border-top: 1px solid #e2e8f0; padding-top: 1.25rem;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
+        <h4 style="margin: 0; color: #0b2545;">📷 Geo-Tagged Procurement Evidence (<span id="modalEvidenceCount">0</span>)</h4>
+        <span id="modalEvidenceStatusBadge" class="badge"></span>
+      </div>
+      <div id="modalEvidenceMap" style="display: none; height: 200px; width: 100%; border-radius: var(--radius-md); border: 1px solid #cbd5e1; margin-bottom: 0.85rem;"></div>
+      <div id="modalEvidenceGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.75rem;"></div>
+    </div>
+
     <div style="display: flex; justify-content: flex-end; gap: 1rem; border-top: 1px solid #e2e8f0; padding-top: 1rem;">
       <button onclick="closeReportModal()" class="btn btn-outline btn-sm">Close</button>
       <a id="modalDownloadPdfBtn" href="#" target="_blank" class="btn btn-primary btn-sm">
@@ -217,13 +227,19 @@ function exportReportsCsv() {
 function renderReportsTable(reports) {
   const tbody = document.getElementById("reportsTableBody");
   if (!reports || reports.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" style="text-align: center; padding: 2.5rem; color: #64748b;">No matching assessment reports found.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" style="text-align: center; padding: 2.5rem; color: #64748b;">No matching assessment reports found.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = reports.map((r, idx) => `
+  tbody.innerHTML = reports.map((r, idx) => {
+    const evSt = r.evidence_status || "Evidence Pending";
+    const evCls = evSt === "Evidence Verified" ? "badge-success" : (evSt === "Evidence Incomplete" ? "badge-grade-rej" : "badge-warning");
+    return `
     <tr>
-      <td><b>${r.report_id || 'ONR-' + r.id}</b></td>
+      <td>
+        <b>${r.report_id || 'ONR-' + r.id}</b>
+        <div style="font-family: monospace; font-size: 0.72rem; color: #0f5132;">${r.procurement_id || ''}</div>
+      </td>
       <td style="font-size: 0.85rem; color: #64748b;">${r.evaluation_date}</td>
       <td><b>${r.farmer ? r.farmer.name : 'Farmer'}</b><div style="font-size: 0.75rem; color: #64748b;">${r.farmer ? r.farmer.farmer_id : ''}</div></td>
       <td style="font-size: 0.85rem;">${r.officer ? r.officer.name : 'Officer'}<div style="font-size: 0.75rem; color: #64748b;">${r.officer ? r.officer.procurement_center : ''}</div></td>
@@ -239,6 +255,7 @@ function renderReportsTable(reports) {
           ${r.overall_result}
         </span>
       </td>
+      <td><span class="badge ${evCls}" style="font-size: 0.72rem;">${evSt}</span></td>
       <td>₹${r.price_estimation ? r.price_estimation.estimated_price_per_quintal || 0 : 0}/Q</td>
       <td style="display: flex; gap: 0.35rem; align-items: center;">
         <button onclick="viewReportDetail(${idx})" class="btn btn-sm btn-outline" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;">
@@ -249,14 +266,17 @@ function renderReportsTable(reports) {
         </a>
       </td>
     </tr>
-  `).join("");
+  `;
+  }).join("");
 }
+
+let modalReportMap = null;
 
 function viewReportDetail(idx) {
   const r = reportsCache[idx];
   if (!r) return;
 
-  document.getElementById("modalRepId").textContent = `Report: ${r.report_id || 'ONR-' + r.id}`;
+  document.getElementById("modalRepId").textContent = `Report: ${r.report_id || 'ONR-' + r.id} (${r.procurement_id || ''})`;
   const badge = document.getElementById("modalRepBadge");
   badge.textContent = r.overall_result;
   badge.className = `badge ${r.overall_result.includes('Grade A') ? 'badge-grade-a' : (r.overall_result.includes('URS') ? 'badge-grade-urs' : 'badge-grade-rej')}`;
@@ -271,6 +291,48 @@ function viewReportDetail(idx) {
   document.getElementById("modalCountDamaged").textContent = r.damaged.count;
   document.getElementById("modalCountRotten").textContent = r.rotten.count;
   document.getElementById("modalCountSprouted").textContent = r.sprouted.count;
+
+  // Geo-Tagged Evidence Preview
+  const evPhotos = r.evidence_photos || [];
+  const evSt = r.evidence_status || "Evidence Pending";
+  document.getElementById("modalEvidenceCount").textContent = evPhotos.length;
+  const evBadge = document.getElementById("modalEvidenceStatusBadge");
+  evBadge.textContent = evSt;
+  evBadge.className = `badge ${evSt === "Evidence Verified" ? "badge-success" : (evSt === "Evidence Incomplete" ? "badge-grade-rej" : "badge-warning")}`;
+
+  const evGrid = document.getElementById("modalEvidenceGrid");
+  const evMapDiv = document.getElementById("modalEvidenceMap");
+  if (evPhotos.length === 0) {
+    evGrid.innerHTML = `<div style="grid-column: 1 / -1; padding: 1rem; text-align: center; color: #64748b; background: #f8fafc; border-radius: var(--radius-sm);">No geo-tagged evidence photographs attached.</div>`;
+    evMapDiv.style.display = "none";
+  } else {
+    evGrid.innerHTML = evPhotos.map((p, i) => `
+      <div style="border: 1px solid #cbd5e1; border-radius: var(--radius-sm); overflow: hidden; background: #ffffff;">
+        <img src="${p.image_url}" alt="Evidence ${i + 1}" style="width: 100%; height: 140px; object-fit: cover;">
+        <div style="padding: 0.6rem; font-size: 0.75rem; line-height: 1.4;">
+          <b>Photo ${i + 1}:</b> ${p.photo_label}<br>
+          <b>GPS:</b> ${p.latitude !== null ? p.latitude.toFixed(6) : '--'}, ${p.longitude !== null ? p.longitude.toFixed(6) : '--'} (±${p.accuracy_meters}m)<br>
+          <b>Time:</b> ${p.capture_timestamp_formatted || '--'}
+        </div>
+      </div>
+    `).join("");
+
+    const validPts = evPhotos.filter(p => p.latitude !== null && p.longitude !== null);
+    if (validPts.length > 0 && typeof L !== "undefined") {
+      evMapDiv.style.display = "block";
+      try {
+        if (modalReportMap) { modalReportMap.remove(); modalReportMap = null; }
+        modalReportMap = L.map(evMapDiv).setView([validPts[0].latitude, validPts[0].longitude], 16);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(modalReportMap);
+        validPts.forEach((pt, idx) => {
+          L.marker([pt.latitude, pt.longitude]).addTo(modalReportMap).bindPopup(`Photo ${idx + 1}: ±${pt.accuracy_meters}m`);
+        });
+        setTimeout(() => { if (modalReportMap) modalReportMap.invalidateSize(); }, 150);
+      } catch (e) {}
+    } else {
+      evMapDiv.style.display = "none";
+    }
+  }
 
   document.getElementById("modalDownloadPdfBtn").href = `/reports/download/Onion_Report_${r.report_id}.pdf`;
 

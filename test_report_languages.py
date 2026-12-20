@@ -73,6 +73,30 @@ class ReportLanguagesTestCase(unittest.TestCase):
                 sess["user_role"] = "officer"
                 sess["officer_id"] = officer.id
 
+            # Ensure procurement_id and mandatory geo-tagged evidence exist before confirming
+            if not evaluation.procurement_id:
+                from backend.services.evidence_service import generate_procurement_id
+                evaluation.procurement_id = generate_procurement_id()
+                db.session.commit()
+
+            import io
+            from datetime import datetime, timezone
+            from PIL import Image as PILImage
+            buf = io.BytesIO()
+            PILImage.new("RGB", (200, 150), color=(60, 150, 70)).save(buf, format="JPEG")
+            buf.seek(0)
+            ev_resp = self.client.post(f"/api/officer/evaluate/{eval_id}/evidence", data={
+                "procurement_id": evaluation.procurement_id,
+                "latitude": "20.1456",
+                "longitude": "74.2345",
+                "accuracy_meters": "12.0",
+                "capture_source": "live_camera",
+                "consent_confirmed": "true",
+                "capture_timestamp": datetime.now(timezone.utc).isoformat(),
+                "photo": (buf, "lang_evidence.jpg"),
+            }, content_type="multipart/form-data")
+            self.assertEqual(ev_resp.status_code, 201)
+
             # Confirm with Marathi ('mr')
             payload = {
                 "quantity_quintals": 5.0,

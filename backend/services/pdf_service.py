@@ -329,6 +329,13 @@ def resolve_image_path(image_path, fallback_path=None):
                 fname = clean_cand[len(prefix):]
                 break
 
+        # Check in Config.UPLOAD_FOLDER (supporting relative nested paths like evidence/OG-2026-0001/EVD-....jpg)
+        if hasattr(Config, "UPLOAD_FOLDER"):
+            rel_up = clean_cand[len("uploads/"):] if clean_cand.lower().startswith("uploads/") else clean_cand
+            p_rel = os.path.join(Config.UPLOAD_FOLDER, rel_up)
+            if os.path.isfile(p_rel):
+                return p_rel
+
         if fname:
             # Check in Config.OUTPUT_FOLDER
             if hasattr(Config, "OUTPUT_FOLDER"):
@@ -575,11 +582,12 @@ def generate_evaluation_pdf(evaluation, language=None):
     elements.append(Paragraph(t["subtitle"], subtitle_style))
     elements.append(Spacer(1, 4))
 
-    # Meta banner (Report ID & Date)
+    # Meta banner (Report ID, Procurement ID, Date & Status)
     eval_date_str = evaluation.evaluation_date.strftime("%d/%m/%Y %I:%M %p") if evaluation.evaluation_date else ""
+    proc_id_str = xml_escape(str(getattr(evaluation, "procurement_id", None) or f"OG-HIST-{evaluation.id:04d}"))
     meta_table_data = [
         [
-            Paragraph(f"<b>{t['report_id']}:</b> {report_id}", cell_bold_style),
+            Paragraph(f"<b>{t['report_id']}:</b> {report_id}<br/><b>PROCUREMENT ID:</b> {proc_id_str}", cell_bold_style),
             Paragraph(f"<b>{t['eval_date']}:</b> {eval_date_str}", cell_bold_style),
             Paragraph(f"<b>{t['status_label']}:</b> <font color='#0f5132'><b>{t['status_val']}</b></font>", cell_bold_style)
         ]
@@ -1037,6 +1045,115 @@ def generate_evaluation_pdf(evaluation, language=None):
 
         elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=2, spaceAfter=3))
         elements.append(Paragraph(t["annexure_note"], disclaimer_style))
+
+    # =========================================================================
+    # GEO-TAGGED PROCUREMENT EVIDENCE VERIFICATION ANNEXURE
+    # =========================================================================
+    evidence_photos = list(getattr(evaluation, "evidence_photos", None) or [])
+    if len(evidence_photos) > 0:
+        from backend.services.evidence_service import evaluate_procurement_evidence_status
+        ev_summary = evaluate_procurement_evidence_status(evaluation, verify_file_hash=False)
+
+        elements.append(PageBreak())
+        elements.append(Paragraph("GEO-TAGGED PROCUREMENT EVIDENCE & VERIFICATION", annexure_title_style))
+        elements.append(Paragraph("FARMER & ONION LOT PHOTOGRAPHIC AUDIT WITH GPS TELEMETRY", annexure_sub_style))
+        elements.append(Spacer(1, 6))
+
+        ev_status_color = "#0f5132" if ev_summary["status"] == "Evidence Verified" else "#b45309"
+        ev_meta_data = [
+            [
+                Paragraph(f"<b>PROCUREMENT ID:</b> {proc_id_str}", cell_bold_style),
+                Paragraph(f"<b>REPORT ID:</b> {report_id}", cell_bold_style),
+                Paragraph(f"<b>PHOTOS CAPTURED:</b> {len(evidence_photos)}", cell_bold_style),
+                Paragraph(f"<b>EVIDENCE STATUS:</b> <font color='{ev_status_color}'><b>{ev_summary['status']}</b></font>", cell_bold_style),
+            ]
+        ]
+        ev_meta_table = Table(ev_meta_data, colWidths=[135, 135, 120, 149])
+        ev_meta_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f0fdf4")),
+            ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#bbf7d0")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        elements.append(ev_meta_table)
+        elements.append(Spacer(1, 8))
+
+        def build_evidence_card(idx_num, ev_rec):
+            img_flow = get_proportional_image(
+                ev_rec.get_absolute_path(),
+                max_w=244,
+                max_h=145,
+                fallback_path=ev_rec.file_path
+            )
+            if not img_flow:
+                img_flow = Paragraph("<i>Evidence photo preview unavailable</i>", cell_value_style)
+
+            cap_str = ev_rec.capture_timestamp.strftime("%d/%m/%Y %I:%M:%S %p UTC") if ev_rec.capture_timestamp else "N/A"
+            up_str = ev_rec.upload_timestamp.strftime("%d/%m/%Y %I:%M:%S %p UTC") if ev_rec.upload_timestamp else "N/A"
+            lat_str = f"{ev_rec.latitude:.6f}" if ev_rec.latitude is not None else "N/A"
+            lon_str = f"{ev_rec.longitude:.6f}" if ev_rec.longitude is not None else "N/A"
+            acc_str = f"±{ev_rec.accuracy_meters:.1f} m" if ev_rec.accuracy_meters is not None else "N/A"
+            hash_short = f"{ev_rec.sha256_hash[:16]}..." if ev_rec.sha256_hash else "N/A"
+            label_safe = xml_escape(str(ev_rec.photo_label or "Farmer & Onion Lot"))
+
+            meta_html = (
+                f"<b>Label:</b> {label_safe}<br/>"
+                f"<b>Photo ID:</b> {xml_escape(ev_rec.photo_id)}<br/>"
+                f"<b>GPS Lat / Lon:</b> {lat_str}, {lon_str}<br/>"
+                f"<b>GPS Accuracy:</b> {acc_str}<br/>"
+                f"<b>Captured:</b> {cap_str}<br/>"
+                f"<b>Uploaded:</b> {up_str}<br/>"
+                f"<b>SHA-256 Ref:</b> {hash_short}"
+            )
+            card_rows = [
+                [Paragraph(f"<b>Photograph {idx_num}</b> &nbsp;|&nbsp; <font color='#0f5132'>GPS Recorded</font>", card_header_style)],
+                [img_flow],
+                [Paragraph(meta_html, cell_value_style)],
+            ]
+            tbl = Table(card_rows, colWidths=[263])
+            tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#ecfdf5")),
+                ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#ffffff")),
+                ("BACKGROUND", (0, 2), (-1, 2), colors.HexColor("#f8fafc")),
+                ("BOX", (0, 0), (-1, -1), 0.75, colors.HexColor("#cbd5e1")),
+                ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.HexColor("#bbf7d0")),
+                ("LINEBELOW", (0, 1), (-1, 1), 0.5, colors.HexColor("#e2e8f0")),
+                ("ALIGN", (0, 1), (-1, 1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            return tbl
+
+        ev_rows = []
+        for i in range(0, len(evidence_photos), 2):
+            c_left = build_evidence_card(i + 1, evidence_photos[i])
+            if i + 1 < len(evidence_photos):
+                c_right = build_evidence_card(i + 2, evidence_photos[i + 1])
+            else:
+                c_right = Paragraph("", cell_value_style)
+            ev_rows.append([c_left, c_right])
+
+        ev_grid = Table(ev_rows, colWidths=[267, 267])
+        ev_grid.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("LEFTPADDING", (0, 0), (-1, -1), 2),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+        ]))
+        elements.append(ev_grid)
+        elements.append(Spacer(1, 6))
+        elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=2, spaceAfter=3))
+        elements.append(Paragraph(
+            "Verification Note: GPS coordinates, capture timestamps, and SHA-256 image hashes are supporting verification references recorded at procurement time.",
+            disclaimer_style
+        ))
 
     # Build PDF document
     doc.build(elements)

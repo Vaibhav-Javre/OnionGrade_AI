@@ -68,12 +68,25 @@ class ProcurementTransaction(db.Model):
     def to_dict(self):
         farmer_data = self.farmer.to_dict() if self.farmer else {}
         officer_data = self.officer.to_dict() if self.officer else {}
+        ev = self.evaluation
+        from backend.services.evidence_service import (
+            evaluate_procurement_evidence_status,
+        )
+        ev_summary = evaluate_procurement_evidence_status(ev, verify_file_hash=False) if ev else {
+            "status": "Evidence Pending",
+            "photo_count": 0,
+            "primary_location": None
+        }
 
         return {
             "id": self.id,
             "transaction_id": self.transaction_id,
+            "procurement_id": (ev.procurement_id if ev and ev.procurement_id else f"OG-HIST-{self.evaluation_id:04d}"),
             "report_id": self.report_id,
             "evaluation_id": self.evaluation_id,
+            "evidence_status": ev_summary["status"],
+            "evidence_count": ev_summary["photo_count"],
+            "evidence_location": ev_summary.get("primary_location"),
             "transaction_date": self.transaction_date.strftime("%d/%m/%Y %I:%M %p") if self.transaction_date else "",
             "iso_date": self.transaction_date.isoformat() if self.transaction_date else None,
             "farmer": {

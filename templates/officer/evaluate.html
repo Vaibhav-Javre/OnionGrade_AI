@@ -8,17 +8,22 @@
 <div class="workflow-steps">
   <div class="workflow-step active" id="step1Indicator">
     <div class="step-circle">1</div>
-    <span class="step-label">Select Farmer</span>
+    <span class="step-label">Start & Farmer</span>
   </div>
-  <div style="flex: 1; height: 2px; background: #e2e8f0; margin: 0 1rem; margin-bottom: 1.25rem;"></div>
+  <div style="flex: 1; height: 2px; background: #e2e8f0; margin: 0 0.75rem; margin-bottom: 1.25rem;"></div>
   <div class="workflow-step" id="step2Indicator">
     <div class="step-circle">2</div>
-    <span class="step-label">Upload Image & AI</span>
+    <span class="step-label">AI Quality Eval</span>
   </div>
-  <div style="flex: 1; height: 2px; background: #e2e8f0; margin: 0 1rem; margin-bottom: 1.25rem;"></div>
+  <div style="flex: 1; height: 2px; background: #e2e8f0; margin: 0 0.75rem; margin-bottom: 1.25rem;"></div>
   <div class="workflow-step" id="step3Indicator">
     <div class="step-circle">3</div>
-    <span class="step-label">Review & Confirm</span>
+    <span class="step-label">Geo-Tagged Evidence</span>
+  </div>
+  <div style="flex: 1; height: 2px; background: #e2e8f0; margin: 0 0.75rem; margin-bottom: 1.25rem;"></div>
+  <div class="workflow-step" id="step4Indicator">
+    <div class="step-circle">4</div>
+    <span class="step-label">Submit Report</span>
   </div>
 </div>
 
@@ -184,6 +189,9 @@
         <h3 style="color: var(--primary-dark); font-size: 1.25rem; margin-bottom: 0.25rem;">
           Batch AI Evaluation Complete ✓
         </h3>
+        <span id="resProcurementIdBadge" class="badge" style="background: #0f5132; color: #ffffff; font-family: monospace; font-size: 0.85rem; font-weight: 700;">
+          Procurement ID: --
+        </span>
         <span id="resTotalImagesBadge" class="badge badge-info" style="font-size: 0.85rem; font-weight: 700;">
           1 Image Evaluated
         </span>
@@ -192,12 +200,15 @@
         Farmer: <b id="resFarmerName">--</b> (<span id="resFarmerId">--</span>) • Location: <span id="resFarmerLocation">--</span>
       </p>
     </div>
-    <div style="display: flex; gap: 0.75rem; align-items: center;">
+    <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
       <button type="button" onclick="resetEvaluation()" class="btn btn-secondary">
         ↻ Re-evaluate
       </button>
-      <button type="button" id="confirmReportBtn" onclick="confirmAndSubmitReport()" class="btn btn-primary btn-lg" style="box-shadow: var(--shadow-md);">
-        ✓ Confirm & Submit Report
+      <a href="#procurementEvidenceSection" class="btn btn-outline" style="border-color: #0f5132; color: #0f5132;">
+        📷 Capture Evidence
+      </a>
+      <button type="button" id="confirmReportBtn" onclick="confirmAndSubmitReport()" class="btn btn-primary btn-lg" style="box-shadow: var(--shadow-md);" disabled title="Capture mandatory geo-tagged procurement evidence before submitting">
+        ✓ Submit Report
       </button>
     </div>
   </div>
@@ -638,6 +649,172 @@
       </div>
     </div>
   </div>
+
+  <!-- =========================================================
+       STEP 3: GEO-TAGGED PROCUREMENT EVIDENCE & VERIFICATION
+       ========================================================= -->
+  <div class="card" id="procurementEvidenceSection" style="margin-top: 1.5rem; border: 2px solid #10b981; box-shadow: var(--shadow-md);">
+    <div class="card-header" style="background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%); border-bottom: 1px solid #bbf7d0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+      <div>
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <span style="font-size: 1.35rem;">📷</span>
+          <h3 style="margin: 0; color: var(--primary-dark);">Geo-Tagged Procurement Evidence</h3>
+          <span class="badge badge-warning" id="evidenceHeaderStatusBadge">Mandatory Step</span>
+        </div>
+        <p style="margin: 0.25rem 0 0 0; font-size: 0.85rem; color: #065f46; font-weight: 600;">
+          Procurement Evidence Verification • Procurement ID: <span id="evProcurementIdText" style="font-family: monospace;">--</span>
+        </p>
+      </div>
+      <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+        <span class="badge badge-info" id="evTotalCountBadge" style="font-size: 0.85rem;">0 Photographs Captured</span>
+      </div>
+    </div>
+
+    <div class="card-body">
+      <!-- Required Instruction Banner -->
+      <div style="background: #f8fafc; border-left: 4px solid #0f5132; padding: 1rem 1.25rem; border-radius: var(--radius-sm); margin-bottom: 1.25rem;">
+        <p style="margin: 0; font-size: 0.95rem; color: var(--text-dark); font-weight: 600; line-height: 1.5;">
+          Capture photographs of the farmer along with the onion lot being evaluated. These photographs will be attached to the procurement report for verification and transparency.
+        </p>
+        <div style="margin-top: 0.75rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.5rem; font-size: 0.82rem; color: #334155;">
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; padding: 0.5rem 0.75rem; border-radius: 6px;">
+            <b>1.</b> Farmer standing with the onion lot.
+          </div>
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; padding: 0.5rem 0.75rem; border-radius: 6px;">
+            <b>2.</b> Complete onion lot being evaluated.
+          </div>
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; padding: 0.5rem 0.75rem; border-radius: 6px;">
+            <b>3.</b> Farmer and onion lot together from another angle.
+          </div>
+        </div>
+        <div style="margin-top: 0.65rem; font-size: 0.78rem; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; padding: 0.35rem 0.65rem; display: inline-block;">
+          🔒 Live device camera capture only — previously stored gallery uploads are disabled for procurement integrity.
+        </div>
+      </div>
+
+      <!-- Farmer Privacy & Consent Confirmation -->
+      <div style="background: #f0fdf4; border: 1.5px solid #bbf7d0; border-radius: var(--radius-md); padding: 1rem 1.25rem; margin-bottom: 1.25rem;">
+        <div style="font-weight: 700; font-size: 0.88rem; color: #065f46; margin-bottom: 0.35rem;">
+          🛡️ Farmer Privacy Notice & Consent
+        </div>
+        <p style="font-size: 0.82rem; color: #166534; margin: 0 0 0.65rem 0; line-height: 1.45;">
+          Inform the farmer that live photographs and procurement center GPS coordinates will be securely stored with this procurement record and visible only to authorized procurement officers, the farmer, and government administrators.
+        </p>
+        <label style="display: flex; align-items: flex-start; gap: 0.6rem; cursor: pointer; font-size: 0.88rem; font-weight: 700; color: #0f172a;">
+          <input type="checkbox" id="evidenceConsentCheckbox" onchange="onEvidenceConsentChange()" style="width: 18px; height: 18px; margin-top: 2px; accent-color: #0f5132; cursor: pointer;">
+          <span>I confirm the farmer has been informed and consents to capturing geo-tagged photographic evidence for this procurement record.</span>
+        </label>
+      </div>
+
+      <!-- Live GPS Acquisition & Location Verification Bar -->
+      <div id="gpsStatusBanner" style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: var(--radius-md); padding: 1rem 1.25rem; margin-bottom: 1.25rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+        <div style="display: flex; align-items: flex-start; gap: 0.75rem; flex: 1; min-width: 240px;">
+          <span id="gpsStatusIcon" style="font-size: 1.5rem; line-height: 1;">📍</span>
+          <div>
+            <div id="gpsStatusTitle" style="font-weight: 800; font-size: 0.95rem; color: #92400e;">
+              GPS Location Not Acquired Yet
+            </div>
+            <div id="gpsStatusDetail" style="font-size: 0.82rem; color: #78350f; margin-top: 0.2rem;">
+              Location permission will be requested to automatically record Latitude, Longitude, and GPS accuracy when capturing photographs.
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" id="acquireGpsBtn" class="btn btn-sm btn-outline" onclick="acquireCurrentGpsLocation(true)" style="border-color: #d97706; color: #92400e; background: #ffffff;">
+            🛰️ Acquire / Retry GPS
+          </button>
+          <button type="button" id="openEvidenceCameraBtn" class="btn btn-primary" onclick="openEvidenceCameraModal()" style="box-shadow: 0 2px 8px rgba(15, 81, 50, 0.25); display: inline-flex; align-items: center; gap: 0.4rem;">
+            📷 Capture Geo-Tagged Photo (Live Camera)
+          </button>
+        </div>
+      </div>
+
+      <!-- Presentation Demo Quick Evidence Bar -->
+      <div style="margin-bottom: 1.25rem; padding: 0.85rem 1rem; background: #f0f9ff; border: 1.5px dashed #7dd3fc; border-radius: var(--radius-md); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+        <div style="font-size: 0.84rem; color: #0369a1;">
+          <b>🧪 Presentation / Demo Mode:</b> Cannot access a live camera or outdoor GPS right now? Click <b>Demo</b> to upload a geo-tagged sample evidence photo and continue the workflow.
+        </div>
+        <button type="button" id="demoEvidenceBtn" class="btn btn-sm btn-outline" onclick="uploadDemoEvidencePhoto()" style="border-color: #0284c7; color: #0369a1; background: #ffffff; font-weight: 700; white-space: nowrap;">
+          🧪 Use Demo Geo-Tagged Photo
+        </button>
+      </div>
+
+      <!-- Pending Failed Uploads Retry Queue (if network drops during upload) -->
+      <div id="evidenceRetryQueue" style="display: none; background: #fef2f2; border: 1.5px solid #fca5a5; border-radius: var(--radius-md); padding: 1rem; margin-bottom: 1.25rem;">
+        <!-- Populated dynamically when an upload fails -->
+      </div>
+
+      <!-- STEP 5: EVIDENCE VERIFICATION SUMMARY & MAP PREVIEW -->
+      <div id="evidenceSummaryPanel" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: var(--radius-md); padding: 1.25rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.85rem; margin-bottom: 1rem;">
+          <div>
+            <div style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); font-weight: 800;">
+              PROCUREMENT EVIDENCE
+            </div>
+            <div style="font-size: 1.05rem; font-weight: 800; color: var(--primary-dark); margin-top: 0.15rem;">
+              Procurement ID: <span id="evSummaryProcId" style="font-family: monospace;">--</span>
+            </div>
+          </div>
+          <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.4rem 0.75rem; font-size: 0.82rem;">
+              <b>Photographs Captured:</b> <span id="evSummaryCount" style="font-weight: 800; color: var(--primary-green);">0</span>
+            </div>
+            <div id="evSummaryLocationBadge" class="badge badge-warning" style="font-size: 0.82rem; padding: 0.4rem 0.75rem;">
+              ⚠️ Location Status: Pending
+            </div>
+          </div>
+        </div>
+
+        <!-- Map Preview (Shown once GPS evidence exists) -->
+        <div id="officerEvidenceMapSection" style="display: none; margin-bottom: 1.25rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem;">
+            <h4 style="margin: 0; font-size: 0.95rem; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem;">
+              🗺️ Recorded Procurement Location Preview
+            </h4>
+            <a id="officerOsmLink" href="#" target="_blank" rel="noopener noreferrer" style="font-size: 0.8rem; font-weight: 600;">
+              Open in OpenStreetMap ↗
+            </a>
+          </div>
+          <div id="officerEvidenceMap" style="height: 230px; width: 100%; border-radius: var(--radius-md); border: 1px solid #cbd5e1; background: #e2e8f0; z-index: 1;"></div>
+        </div>
+
+        <!-- Capture Details Grid -->
+        <div id="evidenceCardsGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 1rem;">
+          <div style="grid-column: 1 / -1; text-align: center; padding: 2rem 1rem; color: var(--text-muted); border: 1.5px dashed #cbd5e1; border-radius: var(--radius-md); background: #ffffff;">
+            <div style="font-size: 1.75rem; margin-bottom: 0.35rem;">📷</div>
+            <div style="font-weight: 700; color: var(--text-dark);">No procurement evidence captured yet</div>
+            <div style="font-size: 0.82rem; margin-top: 0.25rem;">
+              Confirm farmer consent above and click <b>Capture Geo-Tagged Photo (Live Camera)</b> to capture at least one photograph with GPS verification.
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top: 0.85rem; font-size: 0.75rem; color: var(--text-muted); font-style: italic;">
+          Verification Note: Recorded GPS coordinates and SHA-256 image hashes serve as supporting verification references alongside officer review.
+        </div>
+      </div>
+
+      <!-- STEP 7: MANDATORY SUBMISSION VALIDATION BAR -->
+      <div id="submissionValidationBar" style="margin-top: 1.25rem; background: #fef2f2; border: 1.5px solid #fca5a5; border-radius: var(--radius-md); padding: 1.15rem 1.25rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+        <div style="flex: 1; min-width: 260px;">
+          <div id="submissionValidationTitle" style="font-weight: 800; font-size: 0.95rem; color: #b91c1c; display: flex; align-items: center; gap: 0.45rem;">
+            <span>⚠️</span> Submission Locked — Evidence Required
+          </div>
+          <p id="submissionValidationMessage" style="margin: 0.3rem 0 0.5rem 0; font-size: 0.85rem; color: #7f1d1d;">
+            Procurement evidence is mandatory. Please capture at least one geo-tagged photograph of the farmer with the onion lot before submitting the report.
+          </p>
+          <div id="submissionChecklist" style="display: flex; flex-wrap: wrap; gap: 0.5rem; font-size: 0.76rem;">
+            <!-- Populated dynamically by evaluate.js -->
+          </div>
+        </div>
+        <div>
+          <button type="button" id="confirmReportBottomBtn" onclick="confirmAndSubmitReport()" class="btn btn-primary btn-lg" disabled style="box-shadow: var(--shadow-md);">
+            ✓ Submit Procurement Report
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- =========================================================
@@ -674,7 +851,8 @@
         Procurement Report Published!
       </h3>
       <p style="color: var(--text-muted); font-size: 0.9rem;">
-        Official Report ID: <b id="confirmedReportId" style="color: var(--primary-green);">--</b>
+        Procurement ID: <b id="confirmedProcurementId" style="color: var(--primary-dark); font-family: monospace;">--</b>
+        &nbsp;•&nbsp; Report ID: <b id="confirmedReportId" style="color: var(--primary-green);">--</b>
         &nbsp;•&nbsp; Language: <span id="confirmedReportLangBadge" class="badge badge-success" style="font-size: 0.75rem;">English</span>
       </p>
     </div>
@@ -812,6 +990,75 @@
 
 <!-- Native mobile camera capture input fallback -->
 <input type="file" id="mobileCameraInput" accept="image/*" capture="environment" style="display: none;">
+
+<!-- =========================================================
+     LIVE GEO-TAGGED EVIDENCE CAMERA MODAL (NO GALLERY UPLOAD)
+     ========================================================= -->
+<div id="evidenceCameraModal" class="camera-modal-container">
+  <div class="camera-card" style="max-width: 720px;">
+    <div class="camera-header">
+      <div style="display: flex; align-items: center; gap: 0.5rem;">
+        <span style="font-size: 1.25rem;">📷</span>
+        <div>
+          <h3 style="margin: 0; font-size: 1.1rem; color: #ffffff;">Live Camera: Procurement Evidence Capture</h3>
+          <span style="font-size: 0.75rem; color: #94a3b8;">
+            Procurement ID: <b id="evModalProcId" style="color: #86efac;">--</b> • Automatic GPS & Timestamp Recording
+          </span>
+        </div>
+      </div>
+      <button type="button" onclick="closeEvidenceCameraModal()" style="background: none; border: none; font-size: 1.35rem; color: #94a3b8; cursor: pointer; padding: 4px 8px;">✕</button>
+    </div>
+
+    <!-- Photo Label / Recommended Perspective Selector & Live GPS Bar -->
+    <div style="padding: 0.75rem 1rem; background: #0f172a; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.65rem;">
+      <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1; min-width: 220px;">
+        <label for="evPhotoLabelSelect" style="font-size: 0.78rem; color: #cbd5e1; font-weight: 600; white-space: nowrap;">Photo Type:</label>
+        <select id="evPhotoLabelSelect" class="form-control" style="font-size: 0.8rem; padding: 0.3rem 0.5rem; background: #1e293b; color: #f8fafc; border-color: #475569; height: 32px;">
+          <option value="Farmer standing with the onion lot">1. Farmer standing with the onion lot</option>
+          <option value="Complete onion lot being evaluated">2. Complete onion lot being evaluated</option>
+          <option value="Farmer and onion lot together (alternate angle)">3. Farmer &amp; onion lot (alternate angle)</option>
+        </select>
+      </div>
+      <div id="evModalGpsStatus" style="font-size: 0.78rem; font-weight: 700; color: #fde68a; display: flex; align-items: center; gap: 0.4rem;">
+        <span>🛰️</span> Checking GPS...
+      </div>
+    </div>
+
+    <div class="camera-viewport">
+      <video id="evCameraVideo" class="camera-video" autoplay playsinline muted></video>
+      <canvas id="evCameraCanvas" style="display: none;"></canvas>
+      <div id="evCameraFlash" class="camera-flash-effect"></div>
+      <div id="evCameraErrorOverlay" style="display: none; position: absolute; inset: 0; background: rgba(15, 23, 42, 0.92); color: #f8fafc; padding: 1.5rem; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 0.75rem; z-index: 5;">
+        <div style="font-size: 2rem;">📷⚠️</div>
+        <div id="evCameraErrorText" style="font-size: 0.92rem; max-width: 420px; line-height: 1.5; color: #fecaca;">
+          Camera permission is required to capture procurement evidence.
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" onclick="startEvidenceCameraStream()">
+          🔄 Retry Camera Access
+        </button>
+      </div>
+      <div class="camera-viewfinder-overlay">
+        <span class="camera-guide-text">Frame farmer &amp; onion lot clearly and press 📸 Capture Evidence</span>
+      </div>
+    </div>
+
+    <div class="camera-controls-bar">
+      <div class="camera-actions-row">
+        <button type="button" class="btn btn-sm btn-outline" style="color: #cbd5e1; border-color: #475569;" onclick="toggleEvidenceCameraFacingMode()">
+          🔄 Flip Camera
+        </button>
+
+        <button type="button" id="snapEvidenceBtn" class="btn btn-primary" style="border-radius: 999px; padding: 0.6rem 1.35rem; font-weight: 800; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);" onclick="captureGeoTaggedEvidence()">
+          📸 Capture Evidence
+        </button>
+
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeEvidenceCameraModal()">
+          Done (<span id="evModalCapturedCount">0</span>)
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}

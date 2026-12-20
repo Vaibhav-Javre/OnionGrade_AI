@@ -1090,13 +1090,15 @@ def global_search():
     matched_reports = []
     for ev in all_evals:
         r_code = ev.report_id or f"ONR-{ev.id}"
+        p_code = ev.procurement_id or ""
         f_name = ev.farmer.user.name if (ev.farmer and ev.farmer.user) else ""
         f_id = ev.farmer.farmer_id if ev.farmer else ""
         o_center = ev.officer.procurement_center if ev.officer else ""
-        if (q in r_code.lower() or q in f_id.lower() or q in f_name.lower() or
+        if (q in r_code.lower() or q in p_code.lower() or q in f_id.lower() or q in f_name.lower() or
                 q in o_center.lower() or q in (ev.overall_result or "").lower()):
             matched_reports.append({
                 "report_id": r_code,
+                "procurement_id": p_code,
                 "farmer_id": f_id,
                 "farmer_name": f_name,
                 "overall_result": ev.overall_result,
@@ -1185,4 +1187,169 @@ def manage_inventory_settings():
         "success": True,
         "thresholds": PredictiveInventoryService.get_thresholds()
     }), 200
+
+
+# =========================================================
+# GEO-TAGGED PROCUREMENT EVIDENCE VERIFICATION APIS
+# =========================================================
+@government_bp.route("/evidence", methods=["GET"])
+@login_required
+@role_required("government", "admin")
+def list_procurement_evidence():
+    """
+    Admin / Government Evidence Verification Console API:
+    Lists procurement evaluations with real-time computed evidence validation status:
+    - Evidence Verified
+    - Evidence Pending
+    - Evidence Incomplete
+    """
+    from backend.services.evidence_service import evaluate_procurement_evidence_status
+
+    search = request.args.get("search", "").strip().lower()
+    status_filter = request.args.get("evidence_status", "").strip()
+    district_filter = request.args.get("district", "").strip().lower()
+    from_date = request.args.get("from_date", "").strip()
+    to_date = request.args.get("to_date", "").strip()
+
+    evals = Evaluation.query.order_by(Evaluation.evaluation_date.desc(), Evaluation.id.desc()).all()
+
+    verified_count = 0
+    pending_count = 0
+    incomplete_count = 0
+    total_photos = 0
+    records = []
+
+    for ev in evals:
+        ev_summary = evaluate_procurement_evidence_status(ev, verify_file_hash=False)
+        ev_status = ev_summary["status"]
+
+        if ev_status == "Evidence Verified":
+            verified_count += 1
+        elif ev_status == "Evidence Incomplete":
+            incomplete_count += 1
+        else:
+            pending_count += 1
+        total_photos += ev_summary["photo_count"]
+
+        farmer_data = ev.farmer.to_dict() if ev.farmer else {}
+        officer_data = ev.officer.to_dict() if ev.officer else {}
+        proc_id = ev.procurement_id or f"OG-HIST-{ev.id:04d}"
+        report_id = ev.report_id or f"ONR-{ev.id}"
+
+        if status_filter and status_filter.lower() != "all" and ev_status.lower() != status_filter.lower():
+            continue
+
+        if district_filter and district_filter != "all" and district_filter not in farmer_data.get("district", "").lower():
+            continue
+
+        if search:
+            match = (
+                search in proc_id.lower()
+                or search in report_id.lower()
+                or search in farmer_data.get("name", "").lower()
+                or search in farmer_data.get("farmer_id", "").lower()
+                or search in officer_data.get("name", "").lower()
+                or search in officer_data.get("officer_id", "").lower()
+                or search in officer_data.get("procurement_center", "").lower()
+            )
+            if not match:
+                continue
+
+        if from_date and ev.evaluation_date:
+            try:
+                dt_from = datetime.strptime(from_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                if ev.evaluation_date.replace(tzinfo=timezone.utc) < dt_from:
+                    continue
+            except ValueError:
+                pass
+
+        if to_date and ev.evaluation_date:
+            try:
+                dt_to = datetime.strptime(to_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59, tzinfo=timezone.utc)
+                if ev.evaluation_date.replace(tzinfo=timezone.utc) > dt_to:
+                    continue
+            except ValueError:
+                pass
+
+        total_onions = ev.total_onions or 1
+        records.append({
+            "evaluation_id": ev.id,
+            "procurement_id": proc_id,
+            "report_id": ev.report_id,
+            "status": ev.status,
+            "evaluation_date": ev.evaluation_date.strftime("%d/%m/%Y %I:%M %p") if ev.evaluation_date else "",
+            "farmer": farmer_data,
+            "officer": officer_data,
+            "grading": {
+                "total_onions": ev.total_onions,
+                "grade_a_pct": round((ev.grade_a_count / total_onions) * 100, 1),
+                "urs_pct": round((ev.urs_count / total_onions) * 100, 1),
+                "rejected_pct": round((ev.rejected_count / total_onions) * 100, 1),
+                "overall_result": ev.overall_result,
+                "estimated_price_per_quintal": ev.estimated_price_per_quintal,
+                "total_payout": ev.total_payout or 0.0,
+            },
+            "evidence_status": ev_status,
+            "evidence_summary": ev_summary,
+            "evidence_photos": [p.to_dict() for p in ev.evidence_photos],
+        })
+
+    return jsonify({
+        "success": True,
+        "summary": {
+            "total_records": len(evals),
+            "verified_count": verified_count,
+            "pending_count": pending_count,
+            "incomplete_count": incomplete_count,
+            "total_photos": total_photos,
+        },
+        "count": len(records),
+        "records": records,
+    }), 200
+
+
+@government_bp.route("/evidence/<string:identifier>", methods=["GET"])
+@login_required
+@role_required("government", "admin")
+def get_procurement_evidence_detail(identifier):
+    """
+    Returns full procurement evidence details with live SHA-256 verification
+    for a given Procurement ID, Report ID, or Evaluation ID.
+    """
+    from backend.services.evidence_service import evaluate_procurement_evidence_status
+
+    clean_id = identifier.strip()
+    ev = Evaluation.query.filter_by(procurement_id=clean_id).first()
+    if not ev:
+        ev = Evaluation.query.filter_by(report_id=clean_id).first()
+    if not ev and clean_id.isdigit():
+        ev = db.session.get(Evaluation, int(clean_id))
+    if not ev and clean_id.startswith("OG-HIST-") and clean_id.split("-")[-1].isdigit():
+        ev = db.session.get(Evaluation, int(clean_id.split("-")[-1]))
+
+    if not ev:
+        return jsonify({"success": False, "error": f"Procurement record '{identifier}' not found."}), 404
+
+    ev_summary = evaluate_procurement_evidence_status(ev, verify_file_hash=True)
+    user = get_current_user()
+    record_audit_log(
+        action="VIEW_PROCUREMENT_EVIDENCE",
+        entity_type="procurement_evidence",
+        entity_id=ev.procurement_id or ev.report_id or str(ev.id),
+        details={
+            "evaluation_id": ev.id,
+            "evidence_status": ev_summary["status"],
+            "photo_count": ev_summary["photo_count"],
+        },
+        user=user,
+    )
+
+    return jsonify({
+        "success": True,
+        "evaluation": ev.to_dict(),
+        "evidence_status": ev_summary["status"],
+        "evidence_summary": ev_summary,
+        "evidence_photos": [p.to_dict() for p in ev.evidence_photos],
+    }), 200
+
 

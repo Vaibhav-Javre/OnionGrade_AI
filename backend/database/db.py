@@ -1,7 +1,20 @@
+from typing import TYPE_CHECKING, Any
+
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
-db = SQLAlchemy()
+if TYPE_CHECKING:
+    class _ModelStub:
+        query: Any
+        def __init__(self, **kwargs: Any) -> None: ...
+
+    class _SQLAlchemyStub(SQLAlchemy):
+        Model: type[_ModelStub]
+
+    db: _SQLAlchemyStub = SQLAlchemy()  # type: ignore[assignment]
+else:
+    db = SQLAlchemy()
 
 def init_db(app):
     db.init_app(app)
@@ -32,6 +45,17 @@ def init_db(app):
                 db.session.execute(text("ALTER TABLE evaluations ADD COLUMN total_payout FLOAT DEFAULT 0.0"))
             if "report_language" not in eval_cols:
                 db.session.execute(text("ALTER TABLE evaluations ADD COLUMN report_language VARCHAR(20) DEFAULT 'en'"))
+            if "procurement_id" not in eval_cols:
+                db.session.execute(text("ALTER TABLE evaluations ADD COLUMN procurement_id VARCHAR(50)"))
+                db.session.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_evaluations_procurement_id ON evaluations(procurement_id)"))
+            if "evidence_consent_confirmed" not in eval_cols:
+                db.session.execute(text("ALTER TABLE evaluations ADD COLUMN evidence_consent_confirmed BOOLEAN DEFAULT 0 NOT NULL"))
+            if "evidence_consent_at" not in eval_cols:
+                db.session.execute(text("ALTER TABLE evaluations ADD COLUMN evidence_consent_at DATETIME"))
+            if "evidence_verification_status" not in eval_cols:
+                db.session.execute(text("ALTER TABLE evaluations ADD COLUMN evidence_verification_status VARCHAR(30) DEFAULT 'Evidence Pending' NOT NULL"))
+            if "evidence_verified_at" not in eval_cols:
+                db.session.execute(text("ALTER TABLE evaluations ADD COLUMN evidence_verified_at DATETIME"))
 
             res_reports = db.session.execute(text("PRAGMA table_info(reports)")).fetchall()
             report_cols = [r[1] for r in res_reports]
@@ -100,18 +124,20 @@ def init_db(app):
             try:
                 from backend.models.evaluation import Evaluation
                 from backend.models.inventory import InventoryItem
-                from backend.services.predictive_inventory_service import PredictiveInventoryService
-                
+                from backend.services.predictive_inventory_service import (
+                    PredictiveInventoryService,
+                )
+
                 confirmed_evals = Evaluation.query.filter_by(status="confirmed").all()
                 for ce in confirmed_evals:
                     b_id = ce.report_id or f"ONR-{ce.id}"
                     if not InventoryItem.query.filter_by(batch_id=b_id).first():
                         PredictiveInventoryService.sync_evaluation_to_inventory(ce, commit=False)
                 db.session.commit()
-            except Exception as sync_err:
+            except (SQLAlchemyError, OSError, ValueError, TypeError) as sync_err:
                 print(f"[DB Init Note] Inventory sync: {sync_err}")
                 db.session.rollback()
-        except Exception as e:
+        except (SQLAlchemyError, OSError, ValueError, TypeError) as e:
             print(f"[DB Init Warning] Schema check note: {e}")
             db.session.rollback()
 

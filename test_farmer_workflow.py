@@ -195,8 +195,25 @@ class FarmerWorkflowEndToEndTests(unittest.TestCase):
         self.assertGreater(eval_data["results"]["total_onions"], 0)
 
         # ---------------------------------------------------------
-        # Step 9: Confirm Evaluation & Generate Certified PDF Report
+        # Step 9: Upload Geo-Tagged Evidence, Confirm & Generate PDF
         # ---------------------------------------------------------
+        import io
+        from PIL import Image as PILImage
+        buf = io.BytesIO()
+        PILImage.new("RGB", (200, 150), color=(35, 130, 50)).save(buf, format="JPEG")
+        buf.seek(0)
+        ev_res = client.post(f"/api/officer/evaluate/{eval_id}/evidence", data={
+            "procurement_id": eval_data["procurement_id"],
+            "latitude": "20.1456",
+            "longitude": "74.2345",
+            "accuracy_meters": "12.0",
+            "capture_source": "live_camera",
+            "consent_confirmed": "true",
+            "capture_timestamp": datetime.now(timezone.utc).isoformat(),
+            "photo": (buf, "evidence.jpg"),
+        }, content_type="multipart/form-data")
+        self.assertEqual(ev_res.status_code, 201)
+
         res_confirm = client.post(f"/api/officer/evaluate/{eval_id}/confirm")
         self.assertEqual(res_confirm.status_code, 200)
         confirm_data = res_confirm.get_json()

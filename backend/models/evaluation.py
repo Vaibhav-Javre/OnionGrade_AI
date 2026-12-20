@@ -7,6 +7,7 @@ class Evaluation(db.Model):
     __tablename__ = "evaluations"
 
     id = db.Column(db.Integer, primary_key=True)
+    procurement_id = db.Column(db.String(50), unique=True, nullable=True, index=True)  # e.g., OG-2026-0001
     report_id = db.Column(db.String(50), unique=True, nullable=True, index=True)  # e.g., ONR-2026-000124
     farmer_id = db.Column(db.Integer, db.ForeignKey("farmer_profiles.id", ondelete="CASCADE"), nullable=False)
     officer_id = db.Column(db.Integer, db.ForeignKey("officer_profiles.id"), nullable=False)
@@ -47,11 +48,18 @@ class Evaluation(db.Model):
     status = db.Column(db.String(30), default="pending_confirmation")  # pending_confirmation, confirmed
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
+    # Geo-Tagged Procurement Evidence Tracking
+    evidence_consent_confirmed = db.Column(db.Boolean, default=False, nullable=False)
+    evidence_consent_at = db.Column(db.DateTime, nullable=True)
+    evidence_verification_status = db.Column(db.String(30), default="Evidence Pending", nullable=False)
+    evidence_verified_at = db.Column(db.DateTime, nullable=True)
+
     # Relationships
     farmer = db.relationship("FarmerProfile", back_populates="evaluations")
     officer = db.relationship("OfficerProfile", back_populates="evaluations")
     images = db.relationship("EvaluationImage", back_populates="evaluation", cascade="all, delete-orphan", order_by="EvaluationImage.image_order")
     items = db.relationship("EvaluationItem", back_populates="evaluation", cascade="all, delete-orphan")
+    evidence_photos = db.relationship("ProcurementEvidence", back_populates="evaluation", cascade="all, delete-orphan", order_by="ProcurementEvidence.upload_timestamp.asc()")
     report = db.relationship("Report", back_populates="evaluation", uselist=False, cascade="all, delete-orphan")
 
     def to_dict(self):
@@ -64,8 +72,14 @@ class Evaluation(db.Model):
         urs_pct = round((self.urs_count / self.total_onions * 100) if self.total_onions else 0, 1)
         rejected_pct = round((self.rejected_count / self.total_onions * 100) if self.total_onions else 0, 1)
 
+        from backend.services.evidence_service import (
+            evaluate_procurement_evidence_status,
+        )
+        evidence_summary = evaluate_procurement_evidence_status(self, verify_file_hash=False)
+
         return {
             "id": self.id,
+            "procurement_id": self.procurement_id or f"OG-HIST-{self.id:04d}",
             "report_id": self.report_id,
             "farmer": self.farmer.to_dict() if self.farmer else None,
             "officer": self.officer.to_dict() if self.officer else None,
@@ -100,6 +114,11 @@ class Evaluation(db.Model):
             "report_language": self.report_language or (self.report.language if self.report else "en"),
             "has_pdf": bool(self.report and self.report.pdf_path),
             "pdf_url": f"/api/reports/{self.report_id}/pdf" if self.report_id and self.report else None,
+            "evidence_status": evidence_summary["status"],
+            "evidence_consent_confirmed": bool(self.evidence_consent_confirmed),
+            "evidence_count": evidence_summary["photo_count"],
+            "evidence_summary": evidence_summary,
+            "evidence_photos": [ev.to_dict() for ev in self.evidence_photos],
             "items": [item.to_dict() for item in self.items]
         }
 

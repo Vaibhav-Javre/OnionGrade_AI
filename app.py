@@ -6,6 +6,7 @@ from backend.ai.classifier import OnionClassifier
 from backend.ai.detector import OnionDetector
 from backend.database.db import init_db
 from backend.routes.auth import auth_bp
+from backend.routes.evidence import evidence_bp
 from backend.routes.farmer import farmer_bp
 from backend.routes.government import government_bp
 from backend.routes.market import market_bp
@@ -23,6 +24,7 @@ def create_app():
 
     # Ensure vital operational directories exist
     os.makedirs(Config.UPLOAD_FOLDER, exist_ok=True)
+    os.makedirs(Config.EVIDENCE_UPLOAD_FOLDER, exist_ok=True)
     os.makedirs(Config.OUTPUT_FOLDER, exist_ok=True)
     os.makedirs(Config.PDF_REPORT_FOLDER, exist_ok=True)
     os.makedirs(Config.MODEL_FOLDER, exist_ok=True)
@@ -35,6 +37,7 @@ def create_app():
     app.register_blueprint(auth_bp)
     app.register_blueprint(farmer_bp)
     app.register_blueprint(officer_bp)
+    app.register_blueprint(evidence_bp)
     app.register_blueprint(reports_bp)
     app.register_blueprint(evaluation_reports_bp)
     app.register_blueprint(market_bp)

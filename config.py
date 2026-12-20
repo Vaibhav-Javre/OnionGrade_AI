@@ -22,6 +22,7 @@ class Config:
 
     # Directories
     UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
+    EVIDENCE_UPLOAD_FOLDER = os.path.join(UPLOAD_FOLDER, "evidence")
     OUTPUT_FOLDER = os.path.join(BASE_DIR, "outputs")
     PDF_REPORT_FOLDER = os.path.join(BASE_DIR, "reports", "pdf")
     MODEL_FOLDER = os.path.join(BASE_DIR, "models")
@@ -30,6 +31,13 @@ class Config:
     # Upload limits
     MAX_CONTENT_LENGTH = 100 * 1024 * 1024  # 100 MB max upload for multi-image batches
     ALLOWED_EXTENSIONS: ClassVar[set[str]] = {"png", "jpg", "jpeg", "webp"}
+
+    # Geo-Tagged Procurement Evidence Validation Configuration
+    EVIDENCE_MAX_FILE_SIZE_BYTES = int(os.getenv("EVIDENCE_MAX_FILE_SIZE_BYTES", str(10 * 1024 * 1024)))
+    EVIDENCE_MIN_FILE_SIZE_BYTES = int(os.getenv("EVIDENCE_MIN_FILE_SIZE_BYTES", "512"))
+    EVIDENCE_MAX_GPS_ACCURACY_METERS = float(os.getenv("EVIDENCE_MAX_GPS_ACCURACY_METERS", "500.0"))
+    EVIDENCE_WARN_GPS_ACCURACY_METERS = float(os.getenv("EVIDENCE_WARN_GPS_ACCURACY_METERS", "100.0"))
+    EVIDENCE_EXIF_MAX_AGE_SECONDS = int(os.getenv("EVIDENCE_EXIF_MAX_AGE_SECONDS", "600"))
 
     # AI Model Paths
     DETECTION_MODEL = os.getenv("DETECTION_MODEL", "models/Yolo26.pt")

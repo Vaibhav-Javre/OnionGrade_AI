@@ -244,7 +244,27 @@ class GovernmentPortalTests(unittest.TestCase):
             res_eval = client.post("/api/officer/evaluate", data=data, content_type="multipart/form-data")
 
         self.assertEqual(res_eval.status_code, 200)
-        eval_id = res_eval.get_json()["evaluation_id"]
+        eval_json = res_eval.get_json()
+        eval_id = eval_json["evaluation_id"]
+
+        # Upload mandatory geo-tagged procurement evidence
+        import io
+        from datetime import datetime, timezone
+        from PIL import Image as PILImage
+        buf = io.BytesIO()
+        PILImage.new("RGB", (200, 150), color=(50, 120, 40)).save(buf, format="JPEG")
+        buf.seek(0)
+        ev_res = client.post(f"/api/officer/evaluate/{eval_id}/evidence", data={
+            "procurement_id": eval_json["procurement_id"],
+            "latitude": "20.1456",
+            "longitude": "74.2345",
+            "accuracy_meters": "12.0",
+            "capture_source": "live_camera",
+            "consent_confirmed": "true",
+            "capture_timestamp": datetime.now(timezone.utc).isoformat(),
+            "photo": (buf, "evidence.jpg"),
+        }, content_type="multipart/form-data")
+        self.assertEqual(ev_res.status_code, 201)
 
         # Confirm evaluation
         res_confirm = client.post(f"/api/officer/evaluate/{eval_id}/confirm", json={

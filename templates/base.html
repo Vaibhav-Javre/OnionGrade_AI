@@ -18,6 +18,10 @@
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
+  <!-- Leaflet Maps (Interactive GPS Preview with offline-safe fallback) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
   <!-- Stylesheet -->
   <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}?v=2026.2">
   {% block extra_css %}{% endblock %}
@@ -216,6 +220,18 @@
             </path>
           </svg>
           Quality Reports
+        </a>
+        <a href="{{ url_for('views.government_evidence') }}"
+          class="nav-item {% if request.path == '/government/evidence' %}active{% endif %}">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z">
+            </path>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M15 13a3 3 0 11-6 0 3 3 0 016 0z">
+            </path>
+          </svg>
+          Procurement Evidence
         </a>
         <a href="{{ url_for('views.government_audit_logs') }}"
           class="nav-item {% if request.path == '/government/audit-logs' %}active{% endif %}">

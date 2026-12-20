@@ -1,0 +1,439 @@
+{% extends "base.html" %}
+
+{% block title %}Procurement Evidence Verification - Government Portal{% endblock %}
+{% block page_title %}Geo-Tagged Procurement Evidence Verification{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+  <div>
+    <h1 style="font-size: 1.65rem; color: #0b2545;">Procurement Evidence Verification Console</h1>
+    <p style="color: var(--text-muted); font-size: 0.9rem;">
+      Inspect live geo-tagged photographs of farmers with evaluated onion lots, GPS coordinates, timestamps, and cryptographic integrity references.
+    </p>
+  </div>
+  <div style="display: flex; gap: 0.75rem;">
+    <button onclick="fetchEvidenceRecords()" class="btn btn-sm btn-outline">
+      🔄 Refresh
+    </button>
+  </div>
+</div>
+
+<!-- KPI Summary Cards -->
+<div class="dashboard-grid" style="margin-bottom: 1.5rem;">
+  <div class="stat-card grade-a">
+    <div class="stat-info">
+      <span class="stat-label">Evidence Verified</span>
+      <span id="kpiVerifiedCount" class="stat-value" style="color: var(--grade-a);">0</span>
+      <span class="stat-sub">Passed all GPS &amp; hash checks</span>
+    </div>
+    <div class="stat-icon green">✓</div>
+  </div>
+  <div class="stat-card urs">
+    <div class="stat-info">
+      <span class="stat-label">Evidence Pending</span>
+      <span id="kpiPendingCount" class="stat-value" style="color: var(--grade-urs);">0</span>
+      <span class="stat-sub">No photographs attached</span>
+    </div>
+    <div class="stat-icon amber">⏳</div>
+  </div>
+  <div class="stat-card rejected">
+    <div class="stat-info">
+      <span class="stat-label">Evidence Incomplete</span>
+      <span id="kpiIncompleteCount" class="stat-value" style="color: var(--grade-rej);">0</span>
+      <span class="stat-sub">Failed GPS, consent, or hash rule</span>
+    </div>
+    <div class="stat-icon red">⚠️</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-info">
+      <span class="stat-label">Total Evidence Photos</span>
+      <span id="kpiTotalPhotos" class="stat-value">0</span>
+      <span class="stat-sub">Geo-tagged camera captures</span>
+    </div>
+    <div class="stat-icon blue">📷</div>
+  </div>
+</div>
+
+<!-- Filters Card -->
+<div class="card" style="margin-bottom: 1.5rem; padding: 1.25rem;">
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.85rem; align-items: flex-end;">
+    <div class="form-group" style="margin-bottom: 0;">
+      <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Search Procurement / Report / Farmer</label>
+      <input type="text" id="evSearchInput" class="form-control" placeholder="OG-2026-..., ONR-..., Farmer...">
+    </div>
+    <div class="form-group" style="margin-bottom: 0;">
+      <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">Evidence Status</label>
+      <select id="evStatusSelect" class="form-control">
+        <option value="all">All Statuses</option>
+        <option value="Evidence Verified">Evidence Verified</option>
+        <option value="Evidence Pending">Evidence Pending</option>
+        <option value="Evidence Incomplete">Evidence Incomplete</option>
+      </select>
+    </div>
+    <div class="form-group" style="margin-bottom: 0;">
+      <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">District</label>
+      <select id="evDistrictSelect" class="form-control">
+        <option value="all">All Districts</option>
+        <option value="Nashik">Nashik</option>
+        <option value="Ahmednagar">Ahmednagar</option>
+        <option value="Pune">Pune</option>
+        <option value="Solapur">Solapur</option>
+      </select>
+    </div>
+    <div class="form-group" style="margin-bottom: 0;">
+      <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">From Date</label>
+      <input type="date" id="evFromDate" class="form-control">
+    </div>
+    <div class="form-group" style="margin-bottom: 0;">
+      <label class="form-label" style="font-size: 0.8rem; font-weight: 600;">To Date</label>
+      <input type="date" id="evToDate" class="form-control">
+    </div>
+    <div>
+      <button onclick="fetchEvidenceRecords()" class="btn btn-primary" style="width: 100%; height: 42px;">
+        Apply Filters
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Evidence Records Table -->
+<div class="card">
+  <div class="card-header">
+    <h3>Procurement Evidence Records (<span id="evRecordsCount">0</span>)</h3>
+  </div>
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Procurement ID</th>
+          <th>Report ID</th>
+          <th>Date</th>
+          <th>Farmer</th>
+          <th>Officer &amp; Center</th>
+          <th>Photos</th>
+          <th>GPS Coordinates</th>
+          <th>Evidence Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="evidenceTableBody">
+        <tr><td colspan="9" style="text-align: center; padding: 2.5rem;">Loading procurement evidence records...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Admin Evidence Inspection Modal -->
+<div id="adminEvidenceModal" style="display: none; position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.55); align-items: center; justify-content: center; padding: 1.25rem;">
+  <div style="background: #ffffff; border-radius: var(--radius-lg); max-width: 960px; width: 100%; max-height: 92vh; overflow-y: auto; padding: 1.75rem; box-shadow: var(--shadow-xl); position: relative;">
+    <button onclick="closeAdminEvidenceModal()" style="position: absolute; top: 1rem; right: 1.25rem; background: none; border: none; font-size: 1.5rem; cursor: pointer; color: #64748b;">✕</button>
+
+    <div style="border-bottom: 1px solid #e2e8f0; padding-bottom: 1rem; margin-bottom: 1.25rem;">
+      <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+        <h2 id="evModalTitle" style="color: #0b2545; margin: 0;">Procurement Evidence Review</h2>
+        <span id="evModalStatusBadge" class="badge"></span>
+      </div>
+      <p id="evModalSubtitle" style="color: #64748b; font-size: 0.85rem; margin-top: 0.3rem;"></p>
+    </div>
+
+    <!-- Farmer, Officer & Grading Info Grid -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; margin-bottom: 1.25rem;">
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: var(--radius-md); padding: 0.9rem;">
+        <div style="font-size: 0.72rem; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 0.35rem;">Farmer Details</div>
+        <div id="evModalFarmerInfo" style="font-size: 0.85rem; line-height: 1.5;"></div>
+      </div>
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: var(--radius-md); padding: 0.9rem;">
+        <div style="font-size: 0.72rem; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 0.35rem;">Officer &amp; Center</div>
+        <div id="evModalOfficerInfo" style="font-size: 0.85rem; line-height: 1.5;"></div>
+      </div>
+      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: var(--radius-md); padding: 0.9rem;">
+        <div style="font-size: 0.72rem; text-transform: uppercase; color: #166534; font-weight: 700; margin-bottom: 0.35rem;">Grading &amp; Value</div>
+        <div id="evModalGradingInfo" style="font-size: 0.85rem; line-height: 1.5;"></div>
+      </div>
+    </div>
+
+    <!-- Validation Checklist -->
+    <div id="evModalChecklistBox" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: var(--radius-md); padding: 0.9rem 1rem; margin-bottom: 1.25rem;">
+      <div style="font-size: 0.8rem; font-weight: 800; color: #0b2545; margin-bottom: 0.45rem;">Configured Validation Checklist</div>
+      <div id="evModalChecklistItems" style="display: flex; flex-wrap: wrap; gap: 0.45rem;"></div>
+      <div id="evModalIssuesBox" style="margin-top: 0.5rem; font-size: 0.8rem; color: #b91c1c;"></div>
+    </div>
+
+    <!-- Interactive Map Preview -->
+    <div id="evModalMapWrapper" style="margin-bottom: 1.25rem; display: none;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem;">
+        <h4 style="margin: 0; color: #0b2545;">🗺️ Recorded Procurement Location</h4>
+        <a id="evModalOsmLink" href="#" target="_blank" rel="noopener noreferrer" style="font-size: 0.8rem; font-weight: 600;">Open in OpenStreetMap ↗</a>
+      </div>
+      <div id="evModalMap" style="height: 240px; width: 100%; border-radius: var(--radius-md); border: 1px solid #cbd5e1; background: #e2e8f0; z-index: 1;"></div>
+    </div>
+
+    <!-- Photographs Gallery -->
+    <h4 style="margin-bottom: 0.65rem; color: #0b2545;">Captured Procurement Photographs (<span id="evModalPhotoCount">0</span>)</h4>
+    <div id="evModalPhotosGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; margin-bottom: 1.25rem;"></div>
+
+    <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #e2e8f0; padding-top: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+      <span style="font-size: 0.75rem; color: #64748b; font-style: italic;">
+        GPS coordinates and SHA-256 image hashes are supporting verification references.
+      </span>
+      <div style="display: flex; gap: 0.65rem;">
+        <button onclick="closeAdminEvidenceModal()" class="btn btn-outline btn-sm">Close</button>
+        <a id="evModalPdfBtn" href="#" target="_blank" class="btn btn-primary btn-sm" style="display: none;">📄 Download PDF Report</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let adminEvidenceMap = null;
+
+document.addEventListener("DOMContentLoaded", () => {
+  const params = new URLSearchParams(window.location.search);
+  const searchParam = params.get("search");
+  if (searchParam) {
+    document.getElementById("evSearchInput").value = searchParam;
+  }
+  fetchEvidenceRecords();
+});
+
+function getStatusBadgeHtml(status) {
+  if (status === "Evidence Verified") {
+    return `<span class="badge badge-success">✓ Evidence Verified</span>`;
+  }
+  if (status === "Evidence Incomplete") {
+    return `<span class="badge badge-grade-rej">⚠️ Evidence Incomplete</span>`;
+  }
+  return `<span class="badge badge-warning">⏳ Evidence Pending</span>`;
+}
+
+async function fetchEvidenceRecords() {
+  const search = document.getElementById("evSearchInput").value.trim();
+  const evStatus = document.getElementById("evStatusSelect").value;
+  const district = document.getElementById("evDistrictSelect").value;
+  const fromDate = document.getElementById("evFromDate").value;
+  const toDate = document.getElementById("evToDate").value;
+
+  const params = new URLSearchParams();
+  if (search) params.append("search", search);
+  if (evStatus && evStatus !== "all") params.append("evidence_status", evStatus);
+  if (district && district !== "all") params.append("district", district);
+  if (fromDate) params.append("from_date", fromDate);
+  if (toDate) params.append("to_date", toDate);
+
+  try {
+    const res = await fetch(`/api/government/evidence?${params.toString()}`);
+    const data = await res.json();
+    if (!data.success) {
+      showToast(data.error || "Failed to load procurement evidence.", "error");
+      return;
+    }
+
+    const s = data.summary || {};
+    document.getElementById("kpiVerifiedCount").textContent = s.verified_count || 0;
+    document.getElementById("kpiPendingCount").textContent = s.pending_count || 0;
+    document.getElementById("kpiIncompleteCount").textContent = s.incomplete_count || 0;
+    document.getElementById("kpiTotalPhotos").textContent = s.total_photos || 0;
+    document.getElementById("evRecordsCount").textContent = data.count || 0;
+
+    renderEvidenceTable(data.records || []);
+  } catch (err) {
+    console.error("Evidence fetch error:", err);
+    showToast("Network error loading evidence records.", "error");
+  }
+}
+
+function renderEvidenceTable(records) {
+  const tbody = document.getElementById("evidenceTableBody");
+  if (!records || records.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; padding: 2.5rem; color: #64748b;">No procurement records match the selected filters.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = records.map(r => {
+    const loc = r.evidence_summary && r.evidence_summary.primary_location;
+    const locHtml = loc
+      ? `<span style="font-family: monospace; font-size: 0.78rem;">${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}</span><div style="font-size: 0.72rem; color: #64748b;">±${loc.accuracy_meters} m</div>`
+      : `<span style="color: #94a3b8; font-size: 0.8rem;">Not recorded</span>`;
+
+    return `
+      <tr>
+        <td><b style="font-family: monospace; color: #0f5132;">${r.procurement_id}</b></td>
+        <td>${r.report_id ? `<b>${r.report_id}</b>` : `<span style="color: #94a3b8;">Draft #${r.evaluation_id}</span>`}</td>
+        <td style="font-size: 0.82rem; color: #64748b;">${r.evaluation_date || "--"}</td>
+        <td>
+          <b>${r.farmer ? r.farmer.name : "N/A"}</b>
+          <div style="font-size: 0.75rem; color: #64748b;">${r.farmer ? r.farmer.farmer_id : ""} • ${r.farmer ? r.farmer.district : ""}</div>
+        </td>
+        <td style="font-size: 0.82rem;">
+          <b>${r.officer ? r.officer.name : "N/A"}</b>
+          <div style="font-size: 0.75rem; color: #64748b;">${r.officer ? r.officer.procurement_center : ""}</div>
+        </td>
+        <td><span class="badge badge-info">${r.evidence_summary ? r.evidence_summary.photo_count : 0} photo(s)</span></td>
+        <td>${locHtml}</td>
+        <td>${getStatusBadgeHtml(r.evidence_status)}</td>
+        <td>
+          <button onclick="inspectEvidenceDetail('${r.procurement_id}', ${r.evaluation_id})" class="btn btn-sm btn-primary" style="padding: 0.25rem 0.65rem; font-size: 0.78rem;">
+            Review Evidence
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+async function inspectEvidenceDetail(procurementId, evalId) {
+  const modal = document.getElementById("adminEvidenceModal");
+  if (!modal) return;
+
+  try {
+    const res = await fetch(`/api/government/evidence/${encodeURIComponent(procurementId || evalId)}`);
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showToast(data.error || "Failed to load evidence details.", "error");
+      return;
+    }
+
+    const ev = data.evaluation;
+    const summary = data.evidence_summary || {};
+    const photos = data.evidence_photos || [];
+
+    document.getElementById("evModalTitle").textContent = `Procurement: ${ev.procurement_id}`;
+    const badge = document.getElementById("evModalStatusBadge");
+    badge.className = `badge ${summary.status === "Evidence Verified" ? "badge-success" : (summary.status === "Evidence Incomplete" ? "badge-grade-rej" : "badge-warning")}`;
+    badge.textContent = summary.status;
+
+    document.getElementById("evModalSubtitle").textContent = `Report ID: ${ev.report_id || "Pending Submission"} • Evaluated: ${ev.evaluation_date || "--"}`;
+
+    const f = ev.farmer || {};
+    document.getElementById("evModalFarmerInfo").innerHTML = `
+      <b>${f.name || "N/A"}</b> (${f.farmer_id || "--"})<br>
+      📞 ${f.phone || "--"}<br>
+      📍 ${f.village || ""}, ${f.taluka || ""}, ${f.district || ""}, ${f.state || ""}
+    `;
+
+    const o = ev.officer || {};
+    document.getElementById("evModalOfficerInfo").innerHTML = `
+      <b>${o.name || "N/A"}</b> (${o.officer_id || "--"})<br>
+      🏛️ ${o.procurement_center || "--"}<br>
+      📍 ${o.location || "--"}
+    `;
+
+    const pe = ev.price_estimation || {};
+    document.getElementById("evModalGradingInfo").innerHTML = `
+      <b>${ev.overall_result || "--"}</b><br>
+      Grade A: <b>${ev.grade_a ? ev.grade_a.percentage : 0}%</b> • URS: <b>${ev.urs ? ev.urs.percentage : 0}%</b> • Rej: <b>${ev.rejected ? ev.rejected.percentage : 0}%</b><br>
+      Est. Rate: <b>₹${pe.estimated_price_per_quintal || 0}/Q</b> • Payout: <b>₹${(pe.total_payout || 0).toLocaleString("en-IN")}</b>
+    `;
+
+    const checks = summary.checks || {};
+    const checkItems = [
+      { ok: checks.has_photos, label: "≥1 Photo Attached" },
+      { ok: checks.gps_recorded, label: "GPS Coordinates" },
+      { ok: checks.gps_accuracy_valid, label: "GPS Accuracy Valid" },
+      { ok: checks.timestamps_recorded, label: "Timestamps Recorded" },
+      { ok: checks.files_and_hashes_valid, label: "File & SHA-256 Valid" },
+      { ok: checks.procurement_id_matched, label: "Procurement ID Match" },
+      { ok: checks.consent_confirmed, label: "Farmer Consent" }
+    ];
+    document.getElementById("evModalChecklistItems").innerHTML = checkItems.map(c => `
+      <span style="padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; background: ${c.ok ? '#dcfce7' : '#fee2e2'}; color: ${c.ok ? '#166534' : '#991b1b'};">
+        ${c.ok ? "✓" : "✕"} ${c.label}
+      </span>
+    `).join("");
+
+    const issuesBox = document.getElementById("evModalIssuesBox");
+    if (summary.missing_requirements && summary.missing_requirements.length > 0) {
+      issuesBox.innerHTML = summary.missing_requirements.map(m => `<div>• ${m}</div>`).join("");
+    } else {
+      issuesBox.innerHTML = "";
+    }
+
+    document.getElementById("evModalPhotoCount").textContent = photos.length;
+    const photosGrid = document.getElementById("evModalPhotosGrid");
+    if (photos.length === 0) {
+      photosGrid.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; padding: 1.5rem; color: #64748b; border: 1px dashed #cbd5e1; border-radius: var(--radius-md);">No evidence photographs uploaded for this procurement record.</div>`;
+    } else {
+      photosGrid.innerHTML = photos.map((p, idx) => `
+        <div class="card" style="margin-bottom: 0; border: 1px solid #cbd5e1; overflow: hidden;">
+          <div style="background: #ecfdf5; padding: 0.45rem 0.75rem; font-weight: 700; font-size: 0.82rem; color: #065f46; display: flex; justify-content: space-between;">
+            <span>Photograph ${idx + 1}</span>
+            <span style="font-family: monospace; font-size: 0.72rem;">${p.photo_id}</span>
+          </div>
+          <div style="height: 185px; background: #0f172a;">
+            <img src="${p.image_url}" alt="Evidence ${idx + 1}" style="width: 100%; height: 100%; object-fit: cover;">
+          </div>
+          <div style="padding: 0.75rem; font-size: 0.78rem; line-height: 1.5;">
+            <div><b>Label:</b> ${p.photo_label}</div>
+            <div><b>Lat / Lon:</b> ${p.latitude !== null ? p.latitude.toFixed(6) : "--"}, ${p.longitude !== null ? p.longitude.toFixed(6) : "--"}</div>
+            <div><b>GPS Accuracy:</b> ±${p.accuracy_meters !== null ? p.accuracy_meters.toFixed(1) : "--"} m</div>
+            <div><b>Captured:</b> ${p.capture_timestamp_formatted || "--"}</div>
+            <div><b>Uploaded:</b> ${p.upload_timestamp_formatted || "--"}</div>
+            <div style="font-family: monospace; font-size: 0.68rem; color: #475569;" title="${p.sha256_hash}"><b>SHA-256:</b> ${p.sha256_hash}</div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    const pdfBtn = document.getElementById("evModalPdfBtn");
+    if (ev.report_id) {
+      pdfBtn.style.display = "inline-flex";
+      pdfBtn.href = `/reports/download/Onion_Report_${ev.report_id}.pdf`;
+    } else {
+      pdfBtn.style.display = "none";
+    }
+
+    modal.style.display = "flex";
+    renderAdminEvidenceMap(photos);
+  } catch (err) {
+    showToast("Error loading evidence details: " + err.message, "error");
+  }
+}
+
+function renderAdminEvidenceMap(photos) {
+  const wrapper = document.getElementById("evModalMapWrapper");
+  const mapDiv = document.getElementById("evModalMap");
+  const osmLink = document.getElementById("evModalOsmLink");
+  if (!wrapper || !mapDiv) return;
+
+  const valid = (photos || []).filter(p => p.latitude !== null && p.longitude !== null);
+  if (valid.length === 0) {
+    wrapper.style.display = "none";
+    return;
+  }
+
+  wrapper.style.display = "block";
+  const first = valid[0];
+  if (osmLink) {
+    osmLink.href = `https://www.openstreetmap.org/?mlat=${first.latitude}&mlon=${first.longitude}#map=16/${first.latitude}/${first.longitude}`;
+  }
+
+  if (typeof L === "undefined") {
+    mapDiv.innerHTML = `<div style="height:100%; display:flex; align-items:center; justify-content:center; font-family:monospace;">Lat: ${first.latitude.toFixed(6)}, Lon: ${first.longitude.toFixed(6)} (±${first.accuracy_meters}m)</div>`;
+    return;
+  }
+
+  try {
+    if (adminEvidenceMap) {
+      adminEvidenceMap.remove();
+      adminEvidenceMap = null;
+    }
+    adminEvidenceMap = L.map(mapDiv).setView([first.latitude, first.longitude], 16);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(adminEvidenceMap);
+    const bounds = [];
+    valid.forEach((p, idx) => {
+      L.marker([p.latitude, p.longitude]).addTo(adminEvidenceMap).bindPopup(`<b>Photo ${idx + 1}</b><br>${p.photo_label}<br>±${p.accuracy_meters.toFixed(1)} m`);
+      L.circle([p.latitude, p.longitude], { radius: Math.min(p.accuracy_meters || 30, 500), color: "#0b2545", fillColor: "#10b981", fillOpacity: 0.15 }).addTo(adminEvidenceMap);
+      bounds.push([p.latitude, p.longitude]);
+    });
+    if (bounds.length > 1) adminEvidenceMap.fitBounds(bounds, { padding: [25, 25] });
+    setTimeout(() => { if (adminEvidenceMap) adminEvidenceMap.invalidateSize(); }, 150);
+  } catch (e) {}
+}
+
+function closeAdminEvidenceModal() {
+  document.getElementById("adminEvidenceModal").style.display = "none";
+}
+</script>
+{% endblock %}
