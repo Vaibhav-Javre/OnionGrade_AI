@@ -31,8 +31,14 @@ def get_evaluation_analytics():
     officer_id = request.args.get("officer_id", "").strip() or None
     farmer_id = request.args.get("farmer_id", "").strip() or None
     grade = request.args.get("grade", "").strip() or None
-    weeks = int(request.args.get("weeks", 4))
-    months = int(request.args.get("months", 6))
+    try:
+        weeks = int(request.args.get("weeks", 4))
+    except (ValueError, TypeError):
+        weeks = 4
+    try:
+        months = int(request.args.get("months", 6))
+    except (ValueError, TypeError):
+        months = 6
 
     try:
         data = EvaluationReportService.get_analytics(

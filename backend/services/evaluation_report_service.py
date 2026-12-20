@@ -92,7 +92,10 @@ class EvaluationReportService:
             start_d = today.replace(month=1, day=1)
             end_d = today
             prev_start_d = start_d.replace(year=today.year - 1)
-            prev_end_d = today.replace(year=today.year - 1)
+            try:
+                prev_end_d = today.replace(year=today.year - 1)
+            except ValueError:
+                prev_end_d = today.replace(year=today.year - 1, day=28)
             period_label = f"This Year ({today.year})"
 
         elif period_clean == "custom":
@@ -181,9 +184,17 @@ class EvaluationReportService:
             if center and center != "All":
                 query = query.join(OfficerProfile).filter(OfficerProfile.procurement_center.ilike(f"%{center}%"))
             if officer_id and str(officer_id) != "All":
-                query = query.filter(Evaluation.officer_id == int(officer_id))
+                if str(officer_id).isdigit():
+                    query = query.filter(Evaluation.officer_id == int(officer_id))
+                else:
+                    op = OfficerProfile.query.filter(OfficerProfile.officer_id.ilike(str(officer_id))).first()
+                    query = query.filter(Evaluation.officer_id == (op.id if op else -1))
             if farmer_id and str(farmer_id) != "All":
-                query = query.filter(Evaluation.farmer_id == int(farmer_id))
+                if str(farmer_id).isdigit():
+                    query = query.filter(Evaluation.farmer_id == int(farmer_id))
+                else:
+                    fp = FarmerProfile.query.filter(FarmerProfile.farmer_id.ilike(str(farmer_id))).first()
+                    query = query.filter(Evaluation.farmer_id == (fp.id if fp else -1))
 
         if grade and grade != "All":
             if grade == "Grade A":
@@ -315,7 +326,10 @@ class EvaluationReportService:
             w_start_dt = datetime.combine(w_start, time.min).replace(tzinfo=timezone.utc)
             w_end_dt = datetime.combine(w_end, time.max).replace(tzinfo=timezone.utc)
 
-            w_query = cls._build_evaluation_query(w_start_dt, w_end_dt, role=role, user=user)
+            w_query = cls._build_evaluation_query(
+                w_start_dt, w_end_dt, role=role, user=user,
+                center=center, officer_id=officer_id, farmer_id=farmer_id, grade=grade
+            )
             w_evals = w_query.all()
             w_onions = sum(x.total_onions for x in w_evals)
 
@@ -347,7 +361,10 @@ class EvaluationReportService:
             m_start_dt = datetime.combine(m_start, time.min).replace(tzinfo=timezone.utc)
             m_end_dt = datetime.combine(m_end, time.max).replace(tzinfo=timezone.utc)
 
-            m_query = cls._build_evaluation_query(m_start_dt, m_end_dt, role=role, user=user)
+            m_query = cls._build_evaluation_query(
+                m_start_dt, m_end_dt, role=role, user=user,
+                center=center, officer_id=officer_id, farmer_id=farmer_id, grade=grade
+            )
             m_evals = m_query.all()
             m_onions = sum(x.total_onions for x in m_evals)
 
@@ -815,7 +832,7 @@ class EvaluationReportService:
         if report_type.lower() == "monthly":
             summary_table_data.append([
                 Paragraph("<b>Avg Onions / Day:</b>", body_style),
-                Paragraph(f"<b>{sum_c['avg_onions_per_day']} kg/day</b>", bold_cell),
+                Paragraph(f"<b>{sum_c['avg_onions_per_day']} bulbs/day</b>", bold_cell),
                 Paragraph("<b>Avg Onions / Session:</b>", body_style),
                 Paragraph(f"<b>{sum_c['avg_onions_per_evaluation']}</b>", bold_cell)
             ])

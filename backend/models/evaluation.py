@@ -170,7 +170,7 @@ class EvaluationItem(db.Model):
             "image_order": self.image_order or 1,
             "onion_number": self.onion_number,
             "class_name": self.class_name,
-            "classification_confidence": round(self.classification_confidence, 3),
-            "detection_confidence": round(self.detection_confidence, 3),
+            "classification_confidence": round(self.classification_confidence or 0.0, 3),
+            "detection_confidence": round(self.detection_confidence or 0.0, 3),
             "bounding_box": [self.x1, self.y1, self.x2, self.y2]
         }

@@ -263,7 +263,7 @@ function viewTxnDetails(idx) {
   document.getElementById("modalTxnId").textContent = t.transaction_id;
   const badge = document.getElementById("modalTxnBadge");
   badge.textContent = t.final_result;
-  badge.className = `badge ${t.final_result.includes('Grade A') ? 'badge-grade-a' : 'badge-grade-urs'}`;
+  badge.className = `badge ${t.final_result.includes('Grade A') ? 'badge-grade-a' : (t.final_result.includes('URS') ? 'badge-grade-urs' : 'badge-grade-rej')}`;
   document.getElementById("modalTxnTimestamp").textContent = `Confirmed on: ${t.transaction_date} • Linked Report: ${t.report_id}`;
 
   document.getElementById("modalFarmerName").textContent = t.farmer.name;

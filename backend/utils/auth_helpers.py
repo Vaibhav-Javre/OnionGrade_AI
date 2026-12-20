@@ -17,7 +17,8 @@ def get_current_user():
 def login_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        if "user_id" not in session:
+        if "user_id" not in session or not get_current_user():
+            session.clear()
             if request.is_json or request.path.startswith("/api/"):
                 return jsonify({"success": False, "error": "Authentication required. Please log in."}), 401
             flash("Please log in to access this page.", "warning")

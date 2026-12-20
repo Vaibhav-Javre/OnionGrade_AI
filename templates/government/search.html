@@ -160,7 +160,7 @@ async function handleOmniSearch(e) {
       listR.innerHTML = r.reports.map(rep => `
         <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.5rem;">
           <div>
-            <b>${rep.report_id}</b> <span class="badge ${rep.overall_result.includes('Grade A') ? 'badge-grade-a' : 'badge-grade-urs'}">${rep.overall_result}</span>
+            <b>${rep.report_id}</b> <span class="badge ${rep.overall_result.includes('Grade A') ? 'badge-grade-a' : (rep.overall_result.includes('URS') ? 'badge-grade-urs' : 'badge-grade-rej')}">${rep.overall_result}</span>
             <div style="font-size: 0.8rem; color: #64748b;">Farmer: ${rep.farmer_name} (${rep.farmer_id}) • Total Bulbs: ${rep.total_onions}</div>
           </div>
           <div style="display: flex; gap: 0.5rem;">

@@ -561,6 +561,15 @@ a:hover {
   color: #ffffff;
 }
 
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+}
+.btn-danger:hover {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
 .btn-secondary {
   background: #f1f5f9;
   color: var(--text-dark);
@@ -774,6 +783,10 @@ a:hover {
 .badge-info { background: #e0f2fe; color: #0369a1; }
 .badge-warning { background: #fef3c7; color: #b45309; }
 .badge-success { background: #dcfce7; color: #15803d; }
+.badge-green { background: #dcfce7; color: #15803d; }
+.badge-yellow { background: #fef3c7; color: #b45309; }
+.badge-orange { background: #fed7aa; color: #9a3412; }
+.badge-red { background: #fee2e2; color: #b91c1c; }
 
 /* =========================================================
    Evaluation Workflow Wizard

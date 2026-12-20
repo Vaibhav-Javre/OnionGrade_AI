@@ -83,7 +83,10 @@ def farmer_reports():
 @role_required("farmer")
 def farmer_report_detail(report_identifier):
     user = get_current_user()
-    farmer = user.farmer_profile
+    farmer = user.farmer_profile if user else None
+    if not farmer:
+        flash("Farmer profile not found.", "danger")
+        return redirect(url_for("views.farmer_dashboard"))
     
     eval_record = None
     if report_identifier.isdigit():
@@ -95,9 +98,9 @@ def farmer_report_detail(report_identifier):
         flash("Report not found.", "danger")
         return redirect(url_for("views.farmer_reports"))
 
-    # Strictly check ownership!
-    if eval_record.farmer_id != farmer.id:
-        flash("Unauthorized: You can only view your own assessment reports.", "danger")
+    # Strictly check ownership and confirmation!
+    if eval_record.farmer_id != farmer.id or eval_record.status != "confirmed":
+        flash("Unauthorized: You can only view your own confirmed assessment reports.", "danger")
         return redirect(url_for("views.farmer_reports"))
 
     return render_template("farmer/report_detail.html", user=user, farmer=farmer, evaluation=eval_record)
@@ -164,7 +167,7 @@ def officer_reports():
 @role_required("officer")
 def officer_report_detail(report_identifier):
     user = get_current_user()
-    officer = user.officer_profile
+    officer = user.officer_profile if user else None
     
     eval_record = None
     if report_identifier.isdigit():
@@ -172,8 +175,8 @@ def officer_report_detail(report_identifier):
     if not eval_record:
         eval_record = Evaluation.query.filter_by(report_id=report_identifier).first()
 
-    if not eval_record:
-        flash("Report not found.", "danger")
+    if not eval_record or not officer or eval_record.officer_id != officer.id:
+        flash("Report not found or access denied.", "danger")
         return redirect(url_for("views.officer_reports"))
 
     return render_template("officer/report_detail.html", user=user, officer=officer, evaluation=eval_record)
@@ -287,11 +290,19 @@ def government_search():
     user = get_current_user()
     return render_template("government/search.html", user=user)
 
-# Media file serving
+# Media file serving (protected)
 @views_bp.route("/outputs/<path:filename>")
+@login_required
 def output_file(filename):
     return send_from_directory(Config.OUTPUT_FOLDER, filename)
 
 @views_bp.route("/uploads/<path:filename>")
+@login_required
 def upload_file(filename):
+    norm_path = filename.replace("\\", "/").lstrip("/")
+    if norm_path.startswith("officer_docs/"):
+        user = get_current_user()
+        if not user or user.role not in ("government", "admin"):
+            flash("Unauthorized access to verification documents.", "danger")
+            return redirect(url_for("views.home"))
     return send_from_directory(Config.UPLOAD_FOLDER, filename)

@@ -598,7 +598,7 @@ function renderGovCenterTable(centers) {
           <span style="display: inline-block; padding: 0.25rem 0.65rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-weight: 700; color: #0f172a;">${c.days_remaining}</span>
         </td>
         <td class="center-val">
-          <span style="font-size: 0.85rem; color: #475569; font-weight: 600; font-family: monospace;">${c.estimated_stockout_date}</span>
+          <span style="font-size: 0.85rem; color: #475569; font-weight: 600; font-family: monospace;">${c.estimated_stockout_date || 'Pending Demand'}</span>
         </td>
         <td class="center-val">
           ${badgeMap[c.stock_color] || c.stock_status}

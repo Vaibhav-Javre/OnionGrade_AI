@@ -50,17 +50,26 @@ def _get_evaluation_with_auth(report_identifier):
         return None, (jsonify({"success": False, "error": f"Evaluation report '{report_identifier}' not found."}), 404)
 
     user = get_current_user()
-    if user and user.role == "farmer":
+    if not user:
+        return None, (jsonify({"success": False, "error": "Authentication required."}), 401)
+
+    if user.role == "farmer":
         if not user.farmer_profile or eval_record.farmer_id != user.farmer_profile.id:
             return None, (jsonify({
                 "success": False,
                 "error": "Access denied. You are not authorized to view reports belonging to other farmers."
             }), 403)
-    elif user and user.role in ("government", "admin", "officer"):
+        if eval_record.status != "confirmed":
+            return None, (jsonify({"success": False, "error": "Report is not yet confirmed."}), 403)
+    elif user.role == "officer":
+        if not user.officer_profile or user.officer_profile.status != "APPROVED" or not user.officer_profile.is_active:
+            return None, (jsonify({"success": False, "error": "Access denied. Officer account not approved."}), 403)
+        if eval_record.officer_id != user.officer_profile.id:
+            return None, (jsonify({"success": False, "error": "Access denied. You can only access your own center's reports."}), 403)
+    elif user.role in ("government", "admin"):
         pass
-    # If no session, allow download if report is confirmed
-    elif eval_record.status != "confirmed":
-        return None, (jsonify({"success": False, "error": "Authentication required."}), 401)
+    else:
+        return None, (jsonify({"success": False, "error": "Unauthorized role."}), 403)
 
     from backend.utils.audit_helpers import record_audit_log
     record_audit_log(
@@ -116,6 +125,7 @@ def _serve_pdf(eval_record, as_attachment=True):
             db.session.commit()
             pdf_path = pdf_fp
         except Exception as e:
+            db.session.rollback()
             return jsonify({"success": False, "error": f"Failed to generate PDF: {e!s}"}), 500
 
     report_code = eval_record.report_id or f"ONR-{eval_record.id}"

@@ -1,6 +1,6 @@
 import os
 
-from flask import Flask, render_template, session
+from flask import Flask, jsonify, render_template, request, session
 
 from backend.ai.classifier import OnionClassifier
 from backend.ai.detector import OnionDetector
@@ -61,14 +61,20 @@ def create_app():
     # Error Handlers
     @app.errorhandler(404)
     def page_not_found(e):
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": "API endpoint not found."}), 404
         return render_template("base.html", error_title="404 - Page Not Found", error_message="The requested resource could not be found."), 404
 
     @app.errorhandler(403)
     def access_forbidden(e):
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": "Access forbidden."}), 403
         return render_template("base.html", error_title="403 - Access Forbidden", error_message="You do not have permission to access this resource."), 403
 
     @app.errorhandler(500)
     def internal_server_error(e):
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": "Internal server error."}), 500
         return render_template("base.html", error_title="500 - Server Error", error_message="An unexpected error occurred. Please try again."), 500
 
     # Warm up models and seed data in application context

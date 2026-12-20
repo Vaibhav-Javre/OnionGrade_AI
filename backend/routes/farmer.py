@@ -94,7 +94,9 @@ def get_reports():
 @role_required("farmer")
 def get_report_detail(report_identifier):
     user = get_current_user()
-    farmer = user.farmer_profile
+    farmer = user.farmer_profile if user else None
+    if not farmer:
+        return jsonify({"success": False, "error": "Farmer profile not found."}), 404
 
     # Look up by report_id (e.g. ONR-2026-000124) or primary key id
     eval_record = None
@@ -106,12 +108,14 @@ def get_report_detail(report_identifier):
     if not eval_record:
         return jsonify({"success": False, "error": "Report not found."}), 404
 
-    # STRICT ACCESS CONTROL: Farmer can only access their OWN reports!
+    # STRICT ACCESS CONTROL: Farmer can only access their OWN confirmed reports!
     if eval_record.farmer_id != farmer.id:
         return jsonify({
             "success": False,
             "error": "Access denied. You do not have permission to view this report."
         }), 403
+    if eval_record.status != "confirmed":
+        return jsonify({"success": False, "error": "Report has not been confirmed yet."}), 403
 
     return jsonify({
         "success": True,

@@ -342,11 +342,24 @@ function renderKPIs(stats) {
   document.getElementById("tabCountRejected").textContent = stats.rejected_requests || 0;
 }
 
+let _renderedVerificationItems = [];
+
+function openInspectionModalByIndex(idx) {
+  const item = _renderedVerificationItems[idx];
+  if (item) openInspectionModal(item);
+}
+
+function quickApproveByIndex(idx) {
+  const item = _renderedVerificationItems[idx];
+  if (item) quickApprove(item.id, item.name || "Officer");
+}
+
 function renderTable(list) {
   const tbody = document.getElementById("applicationsTableBody");
-  document.getElementById("resultsCount").textContent = list.length;
+  _renderedVerificationItems = list || [];
+  document.getElementById("resultsCount").textContent = _renderedVerificationItems.length;
 
-  if (list.length === 0) {
+  if (_renderedVerificationItems.length === 0) {
     tbody.innerHTML = `
       <tr>
         <td colspan="10" style="text-align: center; padding: 3rem; color: var(--text-muted);">
@@ -356,7 +369,7 @@ function renderTable(list) {
     return;
   }
 
-  tbody.innerHTML = list.map(item => {
+  tbody.innerHTML = _renderedVerificationItems.map((item, idx) => {
     const statusUpper = (item.status || "PENDING").toUpperCase();
     let statusBadge = "";
     if (statusUpper === "PENDING") {
@@ -407,11 +420,11 @@ function renderTable(list) {
         <td>${statusBadge}</td>
         <td style="text-align: right; white-space: nowrap;">
           <div style="display: inline-flex; gap: 0.35rem; align-items: center;">
-            <button type="button" class="btn btn-sm btn-outline" onclick='openInspectionModal(${JSON.stringify(item)})' style="padding: 0.25rem 0.65rem; font-size: 0.78rem;">
+            <button type="button" class="btn btn-sm btn-outline" onclick="openInspectionModalByIndex(${idx})" style="padding: 0.25rem 0.65rem; font-size: 0.78rem;">
               View Details
             </button>
             ${statusUpper === "PENDING" ? `
-              <button type="button" class="btn btn-sm" onclick="quickApprove(${item.id}, '${item.name}')" style="background: var(--primary-green); color: #ffffff; padding: 0.25rem 0.65rem; font-size: 0.78rem;" title="Approve Officer">
+              <button type="button" class="btn btn-sm" onclick="quickApproveByIndex(${idx})" style="background: var(--primary-green); color: #ffffff; padding: 0.25rem 0.65rem; font-size: 0.78rem;" title="Approve Officer">
                 Approve
               </button>
               <button type="button" class="btn btn-sm" onclick="openRejectionModal(${item.id})" style="background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; padding: 0.25rem 0.65rem; font-size: 0.78rem;" title="Reject Application">

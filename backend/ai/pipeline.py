@@ -6,6 +6,7 @@ from collections import Counter
 
 import cv2
 import numpy as np
+from PIL import Image, ImageOps
 
 from backend.ai.classifier import OnionClassifier
 from backend.ai.detector import OnionDetector
@@ -20,6 +21,22 @@ CLASS_COLORS_BGR = {
     "Sprouted": (190, 50, 210),    # Vibrant Purple / Magenta
     "Uncertain": (130, 130, 130)   # Slate Gray
 }
+
+def read_image_with_exif(image_path):
+    """
+    Reads an image from disk while respecting EXIF orientation tags (common on smartphones),
+    returning a BGR NumPy array compatible with OpenCV/YOLO.
+    """
+    try:
+        with Image.open(image_path) as pil_img:
+            pil_img = ImageOps.exif_transpose(pil_img)
+            if pil_img.mode != "RGB":
+                pil_img = pil_img.convert("RGB")
+            rgb = np.array(pil_img)
+            return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    except Exception:
+        return cv2.imread(image_path)
+
 
 def draw_clear_bounding_box(image, box, class_name, confidence, onion_number):
     """
@@ -104,7 +121,7 @@ def draw_clear_bounding_box(image, box, class_name, confidence, onion_number):
 def extract_smart_onion_crop(image, box, total_onions=1, context_scale=1.35):
     """
     Extracts a square onion crop with proportional context padding so that:
-    1. The onion maintains a true 1:1 aspect ratio when resized to 224x224 by YOLO11n-cls.
+    1. The onion maintains a true 1:1 aspect ratio when resized to 320x320 by YOLO11n-cls.
     2. The full bulb, protective outer skin, roots, and emergent sprouts are preserved.
     3. The model sees the natural background and boundary context it was trained on.
     
@@ -169,7 +186,7 @@ def evaluate_onion_image(image_path, yolo_conf=None, classifier_conf=None):
     if classifier_conf is None:
         classifier_conf = Config.CLASSIFIER_CONFIDENCE_THRESHOLD
 
-    raw_image = cv2.imread(image_path)
+    raw_image = read_image_with_exif(image_path)
     if raw_image is None:
         raise ValueError(f"Could not read image at path: {image_path}")
 
@@ -302,6 +319,9 @@ def evaluate_onion_image(image_path, yolo_conf=None, classifier_conf=None):
         f"{urs} as URS and {rejected} as Rejected."
     )
 
+    if uncertain_count > 0:
+        quality_summary = f"{quality_summary} {uncertain_count} onions ({uncertain_pct}%) were below confidence threshold (Uncertain)."
+
     if overlap_note:
         quality_summary = f"{quality_summary} {overlap_note}"
 
@@ -418,7 +438,7 @@ def evaluate_multiple_onion_images(image_paths, yolo_conf=None, classifier_conf=
     # Step 1: Run YOLO detection separately on each image and collect crops
     yolo_start = time.perf_counter()
     for order_idx, img_path in enumerate(image_paths, start=1):
-        raw_image = cv2.imread(img_path)
+        raw_image = read_image_with_exif(img_path)
         if raw_image is None:
             raise ValueError(f"Could not read image at path: {img_path}")
 
@@ -636,6 +656,9 @@ def evaluate_multiple_onion_images(image_paths, yolo_conf=None, classifier_conf=
             f"{grade_a} onions were categorized as Grade A, "
             f"{urs} as URS and {rejected} as Rejected."
         )
+
+    if uncertain_count > 0:
+        quality_summary = f"{quality_summary} {uncertain_count} onions ({uncertain_pct}%) were below confidence threshold (Uncertain)."
 
     overlap_note = None
     if any_crowded:

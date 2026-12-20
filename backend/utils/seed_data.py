@@ -45,10 +45,6 @@ def seed_demo_data():
             details={"message": "Default Government Administrator initialized", "email": gov_user.email},
             user=gov_user
         )
-    else:
-        # Keep password updated with secure uncompromised password
-        gov_user.set_password("GovAdmin@2026")
-        db.session.commit()
 
     # Sync transactions for any existing confirmed evaluations
     confirmed_evals = Evaluation.query.filter_by(status="confirmed").all()
@@ -57,10 +53,10 @@ def seed_demo_data():
             create_transaction_for_evaluation(ev, commit=False)
     db.session.commit()
 
-    # Check if officer already exists
-    existing_officer_user = User.query.filter_by(role="officer").first()
-    if existing_officer_user and existing_officer_user.officer_profile:
-        op = existing_officer_user.officer_profile
+    # Check if demo officer already exists (do not auto-approve newly registered non-demo officers)
+    demo_officer = OfficerProfile.query.filter_by(officer_id="OFF-2026-001").first()
+    if demo_officer:
+        op = demo_officer
         op.status = "APPROVED"
         op.is_active = True
         if not op.application_id:

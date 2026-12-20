@@ -259,7 +259,7 @@ function viewReportDetail(idx) {
   document.getElementById("modalRepId").textContent = `Report: ${r.report_id || 'ONR-' + r.id}`;
   const badge = document.getElementById("modalRepBadge");
   badge.textContent = r.overall_result;
-  badge.className = `badge ${r.overall_result.includes('Grade A') ? 'badge-grade-a' : 'badge-grade-urs'}`;
+  badge.className = `badge ${r.overall_result.includes('Grade A') ? 'badge-grade-a' : (r.overall_result.includes('URS') ? 'badge-grade-urs' : 'badge-grade-rej')}`;
   document.getElementById("modalRepMeta").textContent = `Evaluated on ${r.evaluation_date} by ${r.officer ? r.officer.name : 'Officer'} at ${r.officer ? r.officer.procurement_center : ''}`;
 
   // Image

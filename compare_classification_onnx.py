@@ -2,7 +2,7 @@
 compare_classification_onnx.py
 ==============================
 Verification script that compares:
-A. Direct Ultralytics ONNX inference: YOLO("models/Classification.onnx", task="classify")
+A. Direct Ultralytics ONNX inference: YOLO("models/Best_Classification.onnx", task="classify")
 B. OnionGrade AI application classifier: OnionClassifier().classify_crop(...)
 
 Tests both methods on identical images and compares:
@@ -71,7 +71,7 @@ def compare_inference():
             crop = extract_smart_onion_crop(img, box)
 
             # Method A prediction
-            res_a = ultralytics_model.predict(source=crop, imgsz=224, verbose=False)[0]
+            res_a = ultralytics_model.predict(source=crop, imgsz=app_classifier._input_size, verbose=False)[0]
             top_id_a = int(res_a.probs.top1)
             top_name_a = res_a.names[top_id_a]
             conf_a = float(res_a.probs.top1conf)

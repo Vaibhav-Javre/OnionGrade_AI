@@ -1,3 +1,4 @@
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -20,6 +21,16 @@ class PriceEngine:
 
     _cached_lasalgaon_price = None
     _last_lasalgaon_fetch_time = 0
+    _cache_lock = threading.Lock()
+
+    @staticmethod
+    def _safe_float(val, default=0.0):
+        try:
+            if val is None or str(val).strip() == "":
+                return default
+            return float(val)
+        except (ValueError, TypeError):
+            return default
 
     @staticmethod
     def get_lasalgaon_reference_price():
@@ -34,20 +45,22 @@ class PriceEngine:
         now = time.time()
 
         # Check memory cache TTL (respects Config.MARKET_CACHE_TTL_SECONDS)
-        if (PriceEngine._cached_lasalgaon_price and 
-            (now - PriceEngine._last_lasalgaon_fetch_time) < Config.MARKET_CACHE_TTL_SECONDS):
-            return dict(PriceEngine._cached_lasalgaon_price)
+        with PriceEngine._cache_lock:
+            if (PriceEngine._cached_lasalgaon_price and 
+                (now - PriceEngine._last_lasalgaon_fetch_time) < Config.MARKET_CACHE_TTL_SECONDS):
+                return dict(PriceEngine._cached_lasalgaon_price)
 
         api_key = Config.DATA_GOV_API_KEY
         api_url = Config.MARKET_API_URL
 
         if api_key and api_url:
             try:
+                ref_mandi = getattr(Config, "DEFAULT_REFERENCE_MANDI", "Lasalgaon") or "Lasalgaon"
                 params = {
                     "api-key": api_key,
                     "format": "json",
                     "filters[commodity]": "Onion",
-                    "filters[market]": "Lasalgaon",
+                    "filters[market]": ref_mandi,
                     "limit": 10
                 }
                 headers = {
@@ -58,59 +71,61 @@ class PriceEngine:
                 if response.status_code == 200:
                     data = response.json()
                     records = data.get("records", [])
-                    if records:
-                        rec = records[0]
-                        modal = float(rec.get("modal_price", 0))
-                        min_p = float(rec.get("min_price", 0)) or round(modal * 0.85, 2)
-                        max_p = float(rec.get("max_price", 0)) or round(modal * 1.15, 2)
-                        market_name = rec.get("market", "Lasalgaon APMC Mandi").strip()
+                    for rec in records:
+                        modal = PriceEngine._safe_float(rec.get("modal_price"), 0.0)
+                        if modal <= 0:
+                            continue
+                        min_p = PriceEngine._safe_float(rec.get("min_price"), 0.0) or round(modal * 0.85, 2)
+                        max_p = PriceEngine._safe_float(rec.get("max_price"), 0.0) or round(modal * 1.15, 2)
+                        market_name = str(rec.get("market") or f"{ref_mandi} APMC Mandi").strip()
                         price_date = rec.get("arrival_date") or datetime.now(timezone.utc).strftime("%d/%m/%Y")
-                        
-                        if modal > 0:
-                            # Update or create record in database
-                            db_rec = MarketPrice.query.filter(MarketPrice.market_name.ilike("%Lasalgaon%")).first()
-                            if db_rec:
-                                db_rec.modal_price = modal
-                                db_rec.min_price = min_p
-                                db_rec.max_price = max_p
-                                db_rec.last_updated = datetime.now(timezone.utc)
-                            else:
-                                db_rec = MarketPrice(
-                                    market_name=market_name,
-                                    district=rec.get("district", "Nashik"),
-                                    state=rec.get("state", "Maharashtra"),
-                                    commodity="Onion",
-                                    variety=rec.get("variety", "Red"),
-                                    min_price=min_p,
-                                    max_price=max_p,
-                                    modal_price=modal,
-                                    unit="₹/Quintal",
-                                    arrival_tons=float(rec.get("arrival_tons", 1850.0)),
-                                    last_updated=datetime.now(timezone.utc)
-                                )
-                                db.session.add(db_rec)
-                            try:
-                                db.session.commit()
-                            except Exception:
-                                db.session.rollback()
+                        arrival_tons = PriceEngine._safe_float(rec.get("arrival_tons"), 1850.0)
 
-                            result = {
-                                "available": True,
-                                "modal_price": modal,
-                                "min_price": min_p,
-                                "max_price": max_p,
-                                "market_name": market_name,
-                                "district": rec.get("district", "Nashik"),
-                                "state": rec.get("state", "Maharashtra"),
-                                "price_date": price_date,
-                                "source": "Government of India - data.gov.in (Agmarknet Live API)",
-                                "unit": "₹/Quintal",
-                                "status": "live",
-                                "is_live": True
-                            }
+                        # Update or create record in database
+                        db_rec = MarketPrice.query.filter(MarketPrice.market_name.ilike(f"%{ref_mandi}%")).first()
+                        if db_rec:
+                            db_rec.modal_price = modal
+                            db_rec.min_price = min_p
+                            db_rec.max_price = max_p
+                            db_rec.last_updated = datetime.now(timezone.utc)
+                        else:
+                            db_rec = MarketPrice(
+                                market_name=market_name,
+                                district=str(rec.get("district") or "Nashik").strip(),
+                                state=str(rec.get("state") or "Maharashtra").strip(),
+                                commodity="Onion",
+                                variety=str(rec.get("variety") or "Red").strip(),
+                                min_price=min_p,
+                                max_price=max_p,
+                                modal_price=modal,
+                                unit="₹/Quintal",
+                                arrival_tons=arrival_tons,
+                                last_updated=datetime.now(timezone.utc)
+                            )
+                            db.session.add(db_rec)
+                        try:
+                            db.session.commit()
+                        except Exception:
+                            db.session.rollback()
+
+                        result = {
+                            "available": True,
+                            "modal_price": modal,
+                            "min_price": min_p,
+                            "max_price": max_p,
+                            "market_name": market_name,
+                            "district": str(rec.get("district") or "Nashik").strip(),
+                            "state": str(rec.get("state") or "Maharashtra").strip(),
+                            "price_date": price_date,
+                            "source": "Government of India - data.gov.in (Agmarknet Live API)",
+                            "unit": "₹/Quintal",
+                            "status": "live",
+                            "is_live": True
+                        }
+                        with PriceEngine._cache_lock:
                             PriceEngine._cached_lasalgaon_price = result
                             PriceEngine._last_lasalgaon_fetch_time = now
-                            return result
+                        return dict(result)
 
             except Exception as e:
                 # Live API failed or timed out.
@@ -136,9 +151,10 @@ class PriceEngine:
                 "is_live": False,
                 "note": "Government data.gov.in API is currently unreachable. Displaying verified recorded APMC benchmark; prices are not faked."
             }
-            PriceEngine._cached_lasalgaon_price = result
-            PriceEngine._last_lasalgaon_fetch_time = now
-            return result
+            with PriceEngine._cache_lock:
+                PriceEngine._cached_lasalgaon_price = result
+                PriceEngine._last_lasalgaon_fetch_time = now
+            return dict(result)
 
         # If absolutely no record is found, report unavailable without simulating/faking
         return {
@@ -167,9 +183,9 @@ class PriceEngine:
         urs = max(0.0, float(urs_pct or 0.0))
         rej = max(0.0, float(rejected_pct or 0.0))
 
-        # Normalize if sum is close to 100 or if given as fractions
+        # Normalize only if clearly entered as decimal fractions (all values < 1.0)
         total_pct = ga + urs + rej
-        if total_pct > 0 and total_pct <= 1.05:
+        if 0 < total_pct <= 1.05 and max(ga, urs, rej) < 1.0:
             # Entered as decimals (e.g. 0.60, 0.30, 0.10)
             ga *= 100.0
             urs *= 100.0

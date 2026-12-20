@@ -5,10 +5,11 @@ from backend.database.db import db
 from backend.models.audit import AuditLog
 
 
-def record_audit_log(action: str, entity_type: str, entity_id: str | None = None, details: dict | str | None = None, user=None):
+def record_audit_log(action: str, entity_type: str, entity_id: str | None = None, details: dict | str | None = None, user=None, commit: bool = True):
     """
     Records an immutable audit event in the database.
     Can be called inside or outside HTTP request contexts safely.
+    When commit=False, stages the AuditLog in the active session without committing or rolling back the caller's transaction.
     """
     try:
         actor_user_id = None
@@ -58,9 +59,11 @@ def record_audit_log(action: str, entity_type: str, entity_id: str | None = None
             details=details_str
         )
         db.session.add(log_entry)
-        db.session.commit()
+        if commit:
+            db.session.commit()
         return log_entry
     except Exception as e:
-        db.session.rollback()
+        if commit:
+            db.session.rollback()
         print(f"[AuditHelper Warning] Failed to log audit action '{action}': {e}")
         return None

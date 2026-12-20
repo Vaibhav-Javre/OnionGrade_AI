@@ -557,13 +557,23 @@ function openQuickDispatchModal(type) {
     alert("No active inventory batches available for dispatch.");
     return;
   }
-  // Find first suitable batch
   const items = globalInventoryData.inventory_items.filter(i => i.current_balance_kg > 0);
   if (items.length === 0) {
     alert("Please record physical quantities on inventory batches before dispatching.");
     return;
   }
-  openDispatchModal(items[0].batch_id, items[0].current_balance_kg);
+  let targetBatch = items[0];
+  if (type === "sellFirst" && globalInventoryData.recommendations && globalInventoryData.recommendations.sell_first) {
+    const recCat = (globalInventoryData.recommendations.sell_first.category || "").toLowerCase();
+    const matched = items.find(i => {
+      if (recCat.includes("rejected")) return (i.rejected_kg || 0) > 0 || (i.primary_category || "").toLowerCase().includes("rejected");
+      if (recCat.includes("urs")) return (i.urs_kg || 0) > 0 || (i.primary_category || "").toLowerCase().includes("urs");
+      if (recCat.includes("grade a")) return (i.grade_a_kg || 0) > 0 || (i.primary_category || "").toLowerCase().includes("grade a");
+      return false;
+    });
+    if (matched) targetBatch = matched;
+  }
+  openDispatchModal(targetBatch.batch_id, targetBatch.current_balance_kg);
 }
 
 function closeDispatchModal() {

@@ -183,7 +183,7 @@ async function viewOfficerDetails(officerId) {
           <td style="color: #16a34a; font-weight: 600;">${e.grade_a.count}</td>
           <td style="color: #d97706; font-weight: 600;">${e.urs.count}</td>
           <td style="color: #dc2626; font-weight: 600;">${e.rejected.count}</td>
-          <td><span class="badge ${e.overall_result.includes('Grade A') ? 'badge-grade-a' : 'badge-grade-urs'}">${e.overall_result}</span></td>
+          <td><span class="badge ${e.overall_result.includes('Grade A') ? 'badge-grade-a' : (e.overall_result.includes('URS') ? 'badge-grade-urs' : 'badge-grade-rej')}">${e.overall_result}</span></td>
           <td><a href="/reports/download/Onion_Report_${e.report_id}.pdf" target="_blank" class="btn btn-sm btn-outline" style="padding: 0.15rem 0.4rem; font-size: 0.75rem;">PDF</a></td>
         </tr>
       `).join("");

@@ -329,6 +329,14 @@
         {% endif %}
         {% endwith %}
 
+        {% if error_title %}
+        <div class="card" style="max-width: 620px; margin: 2.5rem auto; text-align: center; padding: 2rem;">
+          <h2 style="color: #b91c1c; margin-bottom: 0.75rem;">{{ error_title }}</h2>
+          <p style="color: var(--text-muted); margin-bottom: 1.5rem;">{{ error_message or "An error occurred." }}</p>
+          <a href="/" class="btn btn-primary">Return Home</a>
+        </div>
+        {% endif %}
+
         {% block content %}{% endblock %}
       </section>
     </main>
@@ -363,6 +371,14 @@
         </div>
         {% endif %}
         {% endwith %}
+
+        {% if error_title %}
+        <div class="card" style="max-width: 620px; margin: 3rem auto; text-align: center; padding: 2rem;">
+          <h2 style="color: #b91c1c; margin-bottom: 0.75rem;">{{ error_title }}</h2>
+          <p style="color: var(--text-muted); margin-bottom: 1.5rem;">{{ error_message or "An error occurred." }}</p>
+          <a href="/" class="btn btn-primary">Return Home</a>
+        </div>
+        {% endif %}
 
         {% block public_content %}{% endblock %}
       </main>

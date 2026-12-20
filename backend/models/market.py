@@ -20,11 +20,17 @@ class MarketPrice(db.Model):
     last_updated = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     def to_dict(self):
-        # Calculate human-readable updated time
+        # Calculate human-readable updated time safely
         now = datetime.now(timezone.utc)
-        diff = now - (self.last_updated.replace(tzinfo=timezone.utc) if self.last_updated.tzinfo is None else self.last_updated)
-        minutes_ago = max(1, int(diff.total_seconds() / 60))
-        time_str = f"Updated {minutes_ago}m ago" if minutes_ago < 60 else f"Updated {int(minutes_ago/60)}h ago"
+        if self.last_updated:
+            lu = self.last_updated.replace(tzinfo=timezone.utc) if self.last_updated.tzinfo is None else self.last_updated
+            diff = now - lu
+            minutes_ago = max(1, int(diff.total_seconds() / 60))
+            time_str = f"Updated {minutes_ago}m ago" if minutes_ago < 60 else f"Updated {int(minutes_ago/60)}h ago"
+            last_updated_str = self.last_updated.strftime("%d/%m/%Y %I:%M %p")
+        else:
+            time_str = "Recently updated"
+            last_updated_str = "N/A"
 
         return {
             "id": self.id,
@@ -33,12 +39,12 @@ class MarketPrice(db.Model):
             "state": self.state,
             "commodity": self.commodity,
             "variety": self.variety,
-            "min_price": round(self.min_price, 2),
-            "max_price": round(self.max_price, 2),
-            "modal_price": round(self.modal_price, 2),
+            "min_price": round(self.min_price or 0.0, 2),
+            "max_price": round(self.max_price or 0.0, 2),
+            "modal_price": round(self.modal_price or 0.0, 2),
             "unit": self.unit,
-            "arrival_tons": round(self.arrival_tons, 1),
-            "last_updated": self.last_updated.strftime("%d/%m/%Y %I:%M %p"),
+            "arrival_tons": round(self.arrival_tons or 0.0, 1),
+            "last_updated": last_updated_str,
             "time_ago": time_str
         }
 

@@ -164,10 +164,14 @@ class PredictiveInventoryService:
         actual historical inventory movements and procurement transaction velocity.
         Never fabricates data. Computes explicit forecast reliability.
         """
-        # Query historical movements
+        # Query historical movements (scoped by center if requested)
         move_query = InventoryMovement.query.filter(
             InventoryMovement.movement_type.in_(["OUT_SALE", "OUT_DISPATCH"])
         )
+        if center_name and center_name != "All":
+            move_query = move_query.join(
+                InventoryItem, InventoryMovement.inventory_id == InventoryItem.id
+            ).filter(InventoryItem.center_name.ilike(f"%{center_name}%"))
         if category and category != "All":
             move_query = move_query.filter(InventoryMovement.category.ilike(f"%{category}%"))
 
@@ -471,34 +475,45 @@ class PredictiveInventoryService:
         officer = evaluation.officer
         farmer = evaluation.farmer
         center_name = officer.procurement_center if officer else "Lasalgaon APMC Mandi"
-        district = farmer.district if farmer else (officer.location.split(",")[-1].strip() if officer else "Nashik")
+        district = farmer.district if farmer else (officer.location.split(",")[-1].strip() if officer and officer.location else "Nashik")
         eval_date = evaluation.evaluation_date or datetime.now(timezone.utc)
 
         if existing:
-            # Update physical quantity if changed
-            if qty_kg > 0 and existing.quantity_kg == 0:
+            # Update physical quantity if changed (initial entry OR later payout adjustment)
+            old_qty_kg = existing.quantity_kg or 0.0
+            if qty_kg > 0 and abs(qty_kg - old_qty_kg) > 0.01:
+                dispatched_kg = max(0.0, old_qty_kg - (existing.current_balance_kg or 0.0))
+                new_balance_kg = max(0.0, round(qty_kg - dispatched_kg, 2))
+                bal_ratio = (new_balance_kg / qty_kg) if qty_kg > 0 else 0.0
+
                 existing.quantity_quintals = qty_q
                 existing.quantity_kg = qty_kg
                 existing.quantity_tonnes = qty_tonnes
                 existing.grade_a_kg = grade_a_kg
                 existing.urs_kg = urs_kg
                 existing.rejected_kg = rejected_kg
-                existing.current_balance_kg = qty_kg
-                existing.grade_a_balance_kg = grade_a_kg
-                existing.urs_balance_kg = urs_kg
-                existing.rejected_balance_kg = rejected_kg
+                existing.current_balance_kg = new_balance_kg
+                existing.grade_a_balance_kg = round(grade_a_kg * bal_ratio, 2)
+                existing.urs_balance_kg = round(urs_kg * bal_ratio, 2)
+                existing.rejected_balance_kg = round(rejected_kg * bal_ratio, 2)
+                if new_balance_kg <= 0:
+                    existing.status = "DEPLETED"
+                elif dispatched_kg > 0:
+                    existing.status = "PARTIALLY_DISPATCHED"
+                else:
+                    existing.status = "IN_STORAGE"
 
-                # Record movement
+                delta_kg = round(qty_kg - old_qty_kg, 2)
                 m = InventoryMovement(
                     inventory_id=existing.id,
                     batch_id=existing.batch_id,
-                    date=eval_date,
-                    movement_type="IN",
+                    date=datetime.now(timezone.utc) if old_qty_kg > 0 else eval_date,
+                    movement_type="IN" if delta_kg >= 0 else "ADJUSTMENT",
                     category="Consolidated",
-                    quantity_in=qty_kg,
-                    quantity_out=0.0,
-                    balance=qty_kg,
-                    reason="Initial batch procurement stock entry"
+                    quantity_in=delta_kg if delta_kg > 0 else 0.0,
+                    quantity_out=abs(delta_kg) if delta_kg < 0 else 0.0,
+                    balance=new_balance_kg,
+                    reason="Initial batch procurement stock entry" if old_qty_kg == 0 else "Batch quantity updated via payout adjustment"
                 )
                 db.session.add(m)
 
@@ -679,6 +694,14 @@ class PredictiveInventoryService:
             item.urs_balance_kg = max(0.0, item.urs_balance_kg - qty_out)
         elif "REJECTED" in cat_upper:
             item.rejected_balance_kg = max(0.0, item.rejected_balance_kg - qty_out)
+        else:
+            # Consolidated dispatch: deplete category balances proportionally so sub-balances remain accurate
+            cat_total = (item.grade_a_balance_kg or 0.0) + (item.urs_balance_kg or 0.0) + (item.rejected_balance_kg or 0.0)
+            if cat_total > 0:
+                ratio = max(0.0, min(1.0, qty_out / cat_total))
+                item.grade_a_balance_kg = max(0.0, round((item.grade_a_balance_kg or 0.0) * (1.0 - ratio), 2))
+                item.urs_balance_kg = max(0.0, round((item.urs_balance_kg or 0.0) * (1.0 - ratio), 2))
+                item.rejected_balance_kg = max(0.0, round((item.rejected_balance_kg or 0.0) * (1.0 - ratio), 2))
 
         item.current_balance_kg = max(0.0, item.current_balance_kg - qty_out)
         if item.current_balance_kg == 0:
@@ -1056,6 +1079,8 @@ class PredictiveInventoryService:
             query = query.filter(InventoryItem.center_name.ilike(f"%{center_filter}%"))
         if district_filter and district_filter != "All":
             query = query.filter(InventoryItem.district.ilike(f"%{district_filter}%"))
+        if grade_filter and grade_filter != "All":
+            query = query.filter(InventoryItem.primary_category.ilike(f"%{grade_filter}%"))
 
         items = query.order_by(InventoryItem.storage_start_date.asc()).all()
 
@@ -1126,7 +1151,7 @@ class PredictiveInventoryService:
                 "forecast_7d_kg": round(c_daily_demand * 7, 2),
                 "forecast_14d_kg": round(c_daily_demand * 14, 2),
                 "days_remaining": c_risk.get("days_remaining_str", "--"),
-                "estimated_stockout_date": c_risk.get("estimated_stockout_date", "Pending Demand"),
+                "estimated_stockout_date": c_risk.get("estimated_stockout_date") or "Pending Demand",
                 "stock_status": c_risk.get("status_label", "Healthy"),
                 "stock_color": c_risk.get("status_color", "GREEN"),
                 "storage_risk_count": cdata["storage_risk_batches"]
@@ -1163,8 +1188,9 @@ class PredictiveInventoryService:
         orange_cnt = 0
         red_cnt = 0
         for it in items:
-            ga_st = cls.calculate_storage_life_status("Grade A", it.storage_start_date)
-            c = ga_st["status_color"]
+            cat_name = "URS" if "URS" in (it.primary_category or "") else "Grade A"
+            st = cls.calculate_storage_life_status(cat_name, it.storage_start_date)
+            c = st["status_color"]
             if c == "GREEN":
                 green_cnt += 1
             elif c == "YELLOW":

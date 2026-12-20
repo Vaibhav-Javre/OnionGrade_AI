@@ -1,5 +1,6 @@
 import os
 from datetime import datetime
+from xml.sax.saxutils import escape as xml_escape
 
 from PIL import Image as PILImage
 from reportlab.lib import colors
@@ -319,7 +320,7 @@ def resolve_image_path(image_path, fallback_path=None):
                 return rel_cand
 
         # 3. Clean up slashes to extract basename
-        clean_cand = cand_str.replace("\\", "/").rstrip("/")
+        clean_cand = cand_str.replace("\\", "/").strip("/")
         fname = os.path.basename(clean_cand)
 
         # Also strip leading url prefixes if path was like "/outputs/abc.jpg" or "/uploads/abc.jpg"
@@ -602,22 +603,31 @@ def generate_evaluation_pdf(evaluation, language=None):
     officer = evaluation.officer
     officer_user = officer.user if officer else None
 
+    f_name_safe = xml_escape(str(farmer_user.name if farmer_user else "N/A"))
+    f_id_safe = xml_escape(str(farmer.farmer_id if farmer else "N/A"))
+    f_phone_safe = xml_escape(str(farmer_user.phone if farmer_user else "N/A"))
+    f_loc_safe = xml_escape(f"{farmer.village}, {farmer.taluka}, {farmer.district}, {farmer.state}") if farmer else "N/A"
+    o_name_safe = xml_escape(str(officer_user.name if officer_user else "Officer"))
+    o_id_safe = xml_escape(str(officer.officer_id if officer else "N/A"))
+    o_center_safe = xml_escape(str(officer.procurement_center if officer else "N/A"))
+    o_loc_safe = xml_escape(str(officer.location if officer else "N/A"))
+
     farmer_data = [
         [Paragraph(f"<b>{t['farmer_details']}</b>", section_header_style), Paragraph(f"<b>{t['eval_details']}</b>", section_header_style)],
         [
-            Paragraph(f"<b>{t['name']}:</b> {farmer_user.name if farmer_user else 'N/A'}", cell_value_style),
-            Paragraph(f"<b>{t['officer']}:</b> {officer_user.name if officer_user else 'Officer'} ({officer.officer_id if officer else 'N/A'})", cell_value_style)
+            Paragraph(f"<b>{t['name']}:</b> {f_name_safe}", cell_value_style),
+            Paragraph(f"<b>{t['officer']}:</b> {o_name_safe} ({o_id_safe})", cell_value_style)
         ],
         [
-            Paragraph(f"<b>{t['farmer_id']}:</b> {farmer.farmer_id if farmer else 'N/A'}", cell_value_style),
-            Paragraph(f"<b>{t['proc_center']}:</b> {officer.procurement_center if officer else 'N/A'}", cell_value_style)
+            Paragraph(f"<b>{t['farmer_id']}:</b> {f_id_safe}", cell_value_style),
+            Paragraph(f"<b>{t['proc_center']}:</b> {o_center_safe}", cell_value_style)
         ],
         [
-            Paragraph(f"<b>{t['mobile']}:</b> {farmer_user.phone if farmer_user else 'N/A'}", cell_value_style),
-            Paragraph(f"<b>{t['center_loc']}:</b> {officer.location if officer else 'N/A'}", cell_value_style)
+            Paragraph(f"<b>{t['mobile']}:</b> {f_phone_safe}", cell_value_style),
+            Paragraph(f"<b>{t['center_loc']}:</b> {o_loc_safe}", cell_value_style)
         ],
         [
-            Paragraph(f"<b>{t['location']}:</b> {farmer.village}, {farmer.taluka}, {farmer.district}, {farmer.state}" if farmer else "N/A", cell_value_style),
+            Paragraph(f"<b>{t['location']}:</b> {f_loc_safe}", cell_value_style),
             Paragraph(f"<b>{t['batch_angles']}:</b> {evaluation.total_images or 1} {t['image_samples']}", cell_value_style)
         ]
     ]
@@ -706,12 +716,13 @@ def generate_evaluation_pdf(evaluation, language=None):
     elements.append(Spacer(1, 5))
 
     # 4. Mandi Benchmark & Procurement Price Estimation Section
-    m_name = evaluation.mandi_name or "Lasalgaon APMC Mandi"
+    m_name = xml_escape(str(evaluation.mandi_name or "Lasalgaon APMC Mandi"))
     m_modal = f"Rs. {evaluation.mandi_modal_price:,.2f} / {t['quintal_unit']}" if evaluation.mandi_modal_price else "Rate Unavailable"
-    m_source = evaluation.mandi_api_source or "data.gov.in"
-    m_date = evaluation.mandi_price_date or (evaluation.evaluation_date.strftime("%d/%m/%Y") if evaluation.evaluation_date else "N/A")
+    m_source = xml_escape(str(evaluation.mandi_api_source or "data.gov.in"))
+    m_date = xml_escape(str(evaluation.mandi_price_date or (evaluation.evaluation_date.strftime("%d/%m/%Y") if evaluation.evaluation_date else "N/A")))
 
-    q_score_val = evaluation.quality_score if evaluation.quality_score is not None else round((ga_pct * 1.0 + urs_pct * 0.8), 1)
+    urs_factor = Config.PRICE_FACTORS.get("URS", 0.8)
+    q_score_val = evaluation.quality_score if evaluation.quality_score is not None else round((ga_pct * 1.0 + urs_pct * urs_factor), 1)
     q_score_str = f"{q_score_val:.1f}%"
     est_price_str = f"Rs. {evaluation.estimated_price_per_quintal:,.2f} / {t['quintal_unit']}" if evaluation.estimated_price_per_quintal else t["pending_rate"]
 
@@ -840,7 +851,7 @@ def generate_evaluation_pdf(evaluation, language=None):
 
     summary_box_data = [
         [Paragraph(f"<b>{t['quality_summary']}</b>", section_header_style)],
-        [Paragraph(summary_text, summary_text_style)]
+        [Paragraph(xml_escape(str(summary_text)), summary_text_style)]
     ]
     summary_table = Table(summary_box_data, colWidths=[539])
     summary_table.setStyle(TableStyle([
@@ -859,8 +870,8 @@ def generate_evaluation_pdf(evaluation, language=None):
         [
             Paragraph(
                 f"<b>AI:</b> {t['ai_assessment_note']}<br/>"
-                f"<b>{t['officer_verif_note']}</b> {officer_user.name if officer_user else 'Officer'} ({officer.officer_id if officer else ''})<br/>"
-                f"<b>{t['center']}:</b> {officer.procurement_center if officer else ''}",
+                f"<b>{t['officer_verif_note']}</b> {o_name_safe} ({o_id_safe})<br/>"
+                f"<b>{t['center']}:</b> {o_center_safe}",
                 cell_value_style
             ),
             Paragraph(
@@ -896,7 +907,7 @@ def generate_evaluation_pdf(evaluation, language=None):
         annex_meta_data = [
             [
                 Paragraph(f"<b>{t['report_id']}:</b> {report_id}", cell_bold_style),
-                Paragraph(f"<b>{t['annexure_farmer']}:</b> {farmer_user.name if farmer_user else 'N/A'}", cell_bold_style),
+                Paragraph(f"<b>{t['annexure_farmer']}:</b> {f_name_safe}", cell_bold_style),
                 Paragraph(f"<b>{t['annexure_angles']}:</b> {total_imgs} {t['image_samples']}", cell_bold_style),
                 Paragraph(f"<b>{t['annexure_bulbs']}:</b> {evaluation.total_onions}", cell_bold_style)
             ]

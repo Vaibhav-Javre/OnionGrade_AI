@@ -152,7 +152,7 @@ def get_dashboard_data():
         "success": True,
         "summary": {
             "total_farmers": total_farmers,
-            "total_officers": officer_approved_count or total_officers,
+            "total_officers": officer_approved_count,
             "total_centers": total_centers,
             "total_evaluations": total_evaluations,
             "total_onions": total_onions,
@@ -306,7 +306,7 @@ def list_officers():
     Returns list of all procurement officers with center info, evaluations performed, and activity stats.
     """
     search_query = request.args.get("search", "").strip().lower()
-    officers = OfficerProfile.query.all()
+    officers = OfficerProfile.query.filter_by(status="APPROVED").all()
     results = []
 
     for o in officers:
@@ -361,6 +361,11 @@ def get_officer_detail(officer_id):
     """
     Returns complete profile and activity history for a specific officer.
     """
+    user = get_current_user()
+    if user and user.role == "officer":
+        if not user.officer_profile or user.officer_profile.id != officer_id:
+            return jsonify({"success": False, "error": "Access denied. You can only view your own document."}), 403
+
     officer = db.session.get(OfficerProfile, officer_id)
     if not officer:
         return jsonify({"success": False, "error": "Officer not found."}), 404
@@ -473,6 +478,11 @@ def get_officer_verification_detail(officer_id):
     """
     Returns full application details for an officer verification request.
     """
+    user = get_current_user()
+    if user and user.role == "officer":
+        if not user.officer_profile or user.officer_profile.id != officer_id:
+            return jsonify({"success": False, "error": "Access denied. You can only view your own document."}), 403
+
     officer = db.session.get(OfficerProfile, officer_id)
     if not officer:
         return jsonify({"success": False, "error": "Officer application not found."}), 404
@@ -496,6 +506,11 @@ def approve_officer_verification(officer_id):
     - Enables officer login
     """
     gov_user = get_current_user()
+    user = get_current_user()
+    if user and user.role == "officer":
+        if not user.officer_profile or user.officer_profile.id != officer_id:
+            return jsonify({"success": False, "error": "Access denied. You can only view your own document."}), 403
+
     officer = db.session.get(OfficerProfile, officer_id)
     if not officer:
         return jsonify({"success": False, "error": "Officer record not found."}), 404
@@ -549,6 +564,11 @@ def reject_officer_verification(officer_id):
     - Blocks officer login
     """
     gov_user = get_current_user()
+    user = get_current_user()
+    if user and user.role == "officer":
+        if not user.officer_profile or user.officer_profile.id != officer_id:
+            return jsonify({"success": False, "error": "Access denied. You can only view your own document."}), 403
+
     officer = db.session.get(OfficerProfile, officer_id)
     if not officer:
         return jsonify({"success": False, "error": "Officer record not found."}), 404
@@ -594,6 +614,11 @@ def view_officer_id_proof(officer_id):
     """
     Securely serves the uploaded ID proof document for an officer application.
     """
+    user = get_current_user()
+    if user and user.role == "officer":
+        if not user.officer_profile or user.officer_profile.id != officer_id:
+            return jsonify({"success": False, "error": "Access denied. You can only view your own document."}), 403
+
     officer = db.session.get(OfficerProfile, officer_id)
     if not officer or not officer.id_proof_path:
         return jsonify({"success": False, "error": "Document not found."}), 404
@@ -889,25 +914,21 @@ def list_audit_logs():
     if entity_type_filter and entity_type_filter != "all":
         query = query.filter_by(entity_type=entity_type_filter)
 
-    logs = query.limit(200).all()
-    filtered = []
+    if from_date:
+        try:
+            dt_from = datetime.strptime(from_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            query = query.filter(AuditLog.timestamp >= dt_from)
+        except ValueError:
+            pass
+    if to_date:
+        try:
+            dt_to = datetime.strptime(to_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59, tzinfo=timezone.utc)
+            query = query.filter(AuditLog.timestamp <= dt_to)
+        except ValueError:
+            pass
 
-    for item in logs:
-        if from_date and item.timestamp:
-            try:
-                dt_from = datetime.strptime(from_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                if item.timestamp.replace(tzinfo=timezone.utc) < dt_from:
-                    continue
-            except ValueError:
-                pass
-        if to_date and item.timestamp:
-            try:
-                dt_to = datetime.strptime(to_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59, tzinfo=timezone.utc)
-                if item.timestamp.replace(tzinfo=timezone.utc) > dt_to:
-                    continue
-            except ValueError:
-                pass
-        filtered.append(item.to_dict())
+    logs = query.limit(200).all()
+    filtered = [item.to_dict() for item in logs]
 
     return jsonify({
         "success": True,

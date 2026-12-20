@@ -48,7 +48,7 @@ def create_transaction_for_evaluation(evaluation, commit=True):
     pdf_path = evaluation.report.pdf_path if evaluation.report else None
 
     center_name = officer.procurement_center if officer else "APMC Mandi Yard"
-    district = farmer.district if farmer else (officer.location.split(",")[-1].strip() if officer else "Nashik")
+    district = farmer.district if farmer else (officer.location.split(",")[-1].strip() if officer and officer.location else "Nashik")
     taluka = farmer.taluka if farmer else ""
     state = farmer.state if farmer else "Maharashtra"
 
@@ -92,20 +92,21 @@ def create_transaction_for_evaluation(evaluation, commit=True):
     if commit:
         db.session.commit()
 
-        # Audit logging
-        record_audit_log(
-            action="CREATE_TRANSACTION",
-            entity_type="transaction",
-            entity_id=txn.transaction_id,
-            details={
-                "report_id": txn.report_id,
-                "farmer_id": farmer.farmer_id if farmer else None,
-                "officer_id": officer.officer_id if officer else None,
-                "total_onions": total_onions,
-                "final_result": txn.final_result,
-                "total_payout": txn.total_payout,
-                "center": txn.procurement_center
-            }
-        )
+    # Audit logging (respects outer transaction when commit=False)
+    record_audit_log(
+        action="CREATE_TRANSACTION",
+        entity_type="transaction",
+        entity_id=txn.transaction_id,
+        details={
+            "report_id": txn.report_id,
+            "farmer_id": farmer.farmer_id if farmer else None,
+            "officer_id": officer.officer_id if officer else None,
+            "total_onions": total_onions,
+            "final_result": txn.final_result,
+            "total_payout": txn.total_payout,
+            "center": txn.procurement_center
+        },
+        commit=commit
+    )
 
     return txn

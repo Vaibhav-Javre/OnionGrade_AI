@@ -209,32 +209,42 @@ async function loadFarmerInsights() {
     } else {
       let hasUrgent = false;
       list.innerHTML = insights.map(item => {
+        const badgeText = item.badge || item.priority || "Advisory";
+        const bodyText = item.message || item.advice || "";
+        const itemColor = (item.color || "").toLowerCase();
+        const itemType = (item.type || "").toUpperCase();
+
         let borderCol = "#3b82f6";
         let bgCol = "#eff6ff";
         let textCol = "#1e40af";
         let icon = "ℹ️";
 
-        if (item.priority === "URGENT") {
+        if (item.priority === "URGENT" || itemColor === "red") {
           borderCol = "#ef4444";
           bgCol = "#fef2f2";
           textCol = "#991b1b";
           icon = "⚠️";
           hasUrgent = true;
-        } else if (item.priority === "HIGH") {
+        } else if (item.priority === "HIGH" || itemColor === "amber" || itemType.includes("URS")) {
           borderCol = "#f59e0b";
           bgCol = "#fffbeb";
           textCol = "#92400e";
           icon = "⏳";
           hasUrgent = true;
+        } else if (itemColor === "green") {
+          borderCol = "#16a34a";
+          bgCol = "#f0fdf4";
+          textCol = "#166534";
+          icon = "✓";
         }
 
         return `
           <div style="border-left: 4px solid ${borderCol}; background: ${bgCol}; padding: 0.85rem 1rem; border-radius: var(--radius-sm);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
-              <b style="font-size: 0.9rem; color: ${textCol};">${icon} ${item.title}</b>
-              <span class="badge" style="font-size: 0.7rem; background: ${borderCol}; color: #fff;">${item.priority}</span>
+              <b style="font-size: 0.9rem; color: ${textCol};">${icon} ${item.title || 'Insight'}</b>
+              <span class="badge" style="font-size: 0.7rem; background: ${borderCol}; color: #fff;">${badgeText}</span>
             </div>
-            <p style="font-size: 0.85rem; color: ${textCol}; margin: 0; line-height: 1.4;">${item.advice}</p>
+            <p style="font-size: 0.85rem; color: ${textCol}; margin: 0; line-height: 1.4;">${bodyText}</p>
           </div>
         `;
       }).join("");
@@ -265,24 +275,37 @@ async function loadFarmerInsights() {
     };
 
     tbody.innerHTML = batches.map(b => {
-      const st = b.storage_analysis || {};
+      const gaKg = Number(b.grade_a_kg || 0);
+      const ursKg = Number(b.urs_kg || 0);
+      const rejKg = Number(b.rejected_kg || 0);
+
+      let primaryCategory = b.primary_category || "Grade A";
+      if (!b.primary_category) {
+        if (rejKg > gaKg && rejKg >= ursKg) primaryCategory = "Rejected";
+        else if (ursKg > gaKg) primaryCategory = "URS";
+        else primaryCategory = "Grade A";
+      }
+
+      const st = b.storage_analysis || (primaryCategory.includes("URS") ? b.urs_status : b.grade_a_status) || b.grade_a_status || {};
       const statusBadge = colorBadgeMap[st.status_color] || `<span class="badge">${st.status_label || 'Normal'}</span>`;
       const qtyStr = b.quantity_kg > 0 ? `<b>${Number(b.quantity_kg).toLocaleString('en-IN')} kg</b><br><small style="color: var(--text-muted);">${b.quantity_quintals} Q</small>` : '<span style="color: #94a3b8; font-size: 0.82rem;">Qty Pending</span>';
+      const catBadgeClass = primaryCategory.includes('Grade A') ? 'badge-grade-a' : (primaryCategory.includes('URS') ? 'badge-grade-urs' : 'badge-grade-rej');
+      const ageDays = st.storage_age_days !== undefined ? st.storage_age_days : (b.storage_age_days || 0);
 
       return `
         <tr>
           <td><b>${b.batch_id}</b></td>
           <td>${b.evaluation_date}</td>
           <td>${qtyStr}</td>
-          <td><span class="badge ${b.primary_category.includes('Grade A') ? 'badge-grade-a' : (b.primary_category.includes('URS') ? 'badge-grade-urs' : 'badge-grade-rej')}">${b.primary_category}</span></td>
-          <td><b>${st.storage_age_days} days</b></td>
-          <td><span style="font-size: 0.85rem; color: var(--text-muted);">${st.planning_range}</span></td>
-          <td><b>${st.remaining_window_str}</b></td>
-          <td><span style="font-size: 0.82rem; color: #475569;">${st.estimated_risk_window}</span></td>
+          <td><span class="badge ${catBadgeClass}">${primaryCategory}</span></td>
+          <td><b>${ageDays} days</b></td>
+          <td><span style="font-size: 0.85rem; color: var(--text-muted);">${st.planning_range || '70–80 days'}</span></td>
+          <td><b>${st.remaining_window_str || '--'}</b></td>
+          <td><span style="font-size: 0.82rem; color: #475569;">${st.estimated_risk_window || '--'}</span></td>
           <td>${statusBadge}</td>
           <td>
             <div style="font-size: 0.82rem; line-height: 1.35; max-width: 220px; color: var(--text-dark);">
-              ${st.action_advice}
+              ${st.action_advice || 'Monitor market conditions and storage ventilation.'}
             </div>
           </td>
         </tr>

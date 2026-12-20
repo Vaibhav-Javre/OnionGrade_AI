@@ -308,7 +308,7 @@ function renderOfficerTableRecords(records) {
       <td><span class="badge badge-grade-a">${r.grade_a_count}</span></td>
       <td><span class="badge badge-grade-urs">${r.urs_count}</span></td>
       <td><span class="badge badge-grade-rej">${r.rejected_count}</span></td>
-      <td><span class="badge ${r.overall_result.includes('Grade A') ? 'badge-success' : 'badge-warning'}">${r.overall_result}</span></td>
+      <td><span class="badge ${r.overall_result.includes('Grade A') ? 'badge-success' : (r.overall_result.includes('URS') ? 'badge-warning' : 'badge-grade-rej')}">${r.overall_result}</span></td>
       <td>₹${Number(r.total_payout || 0).toLocaleString("en-IN")}</td>
       <td style="text-align: right;">
         <a href="${r.pdf_url}" target="_blank" class="btn btn-sm btn-outline">📄 PDF</a>

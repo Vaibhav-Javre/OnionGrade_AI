@@ -38,7 +38,7 @@ def get_dashboard():
     now = datetime.now(timezone.utc)
     today_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
 
-    all_evals = Evaluation.query.filter_by(status="confirmed").all()
+    all_evals = Evaluation.query.filter_by(status="confirmed", officer_id=officer.id).all()
     today_evals = [e for e in all_evals if e.evaluation_date and e.evaluation_date.replace(tzinfo=timezone.utc) >= today_start]
 
     total_farmers = OfficerFarmer.query.filter_by(officer_id=officer.id).count()
@@ -53,7 +53,7 @@ def get_dashboard():
     today_urs = sum(e.urs_count for e in today_evals)
     today_rejected = sum(e.rejected_count for e in today_evals)
 
-    recent_evals = Evaluation.query.filter_by(status="confirmed")\
+    recent_evals = Evaluation.query.filter_by(status="confirmed", officer_id=officer.id)\
         .order_by(Evaluation.evaluation_date.desc()).limit(8).all()
 
     # Mandi prices
@@ -66,8 +66,9 @@ def get_dashboard():
     for i in range(6, -1, -1):
         day = now - timedelta(days=i)
         day_label = day.strftime("%d %b")
+        day_date = day.date()
         trend_labels.append(day_label)
-        day_evals = [e for e in all_evals if e.evaluation_date and e.evaluation_date.strftime("%d %b") == day_label]
+        day_evals = [e for e in all_evals if e.evaluation_date and e.evaluation_date.date() == day_date]
         trend_counts.append(len(day_evals))
         trend_grade_a.append(sum(e.grade_a_count for e in day_evals))
 
@@ -433,12 +434,24 @@ def run_evaluation():
     try:
         results = evaluate_multiple_onion_images(saved_paths)
     except ImageQualityError as eq:
+        for p in saved_paths:
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except OSError:
+                pass
         return jsonify({
             "success": False,
             "error": eq.message,
             "code": eq.error_code
         }), 400
     except Exception as e:
+        for p in saved_paths:
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except OSError:
+                pass
         return jsonify({"success": False, "error": f"AI evaluation could not be completed: {e!s}"}), 500
 
     # Fetch Lasalgaon Mandi Reference & Compute Price Estimation
@@ -582,9 +595,13 @@ def confirm_evaluation(eval_id):
     3. Generates official PDF report
     4. Records Report in database
     """
+    user = get_current_user()
+    officer = user.officer_profile if user else None
     evaluation = db.session.get(Evaluation, eval_id)
     if not evaluation:
         return jsonify({"success": False, "error": "Evaluation not found."}), 404
+    if not officer or evaluation.officer_id != officer.id:
+        return jsonify({"success": False, "error": "Access denied. You can only confirm your own evaluations."}), 403
 
     if evaluation.status == "confirmed" and evaluation.report_id:
         return jsonify({
@@ -669,6 +686,26 @@ def confirm_evaluation(eval_id):
                 eval_img.damaged_count = sum(1 for it in sub_items if it.class_name == "Damaged")
                 eval_img.rotten_count = sum(1 for it in sub_items if it.class_name == "Rotten")
                 eval_img.sprouted_count = sum(1 for it in sub_items if it.class_name == "Sprouted")
+                eval_img.uncertain_count = sum(1 for it in sub_items if it.class_name not in Config.QUALITY_CLASSES)
+
+            # Regenerate quality_summary to match officer-verified counts
+            h_pct = round((h_count / tot_items) * 100, 1)
+            d_pct = round((d_count / tot_items) * 100, 1)
+            r_pct = round((r_count / tot_items) * 100, 1)
+            s_pct = round((s_count / tot_items) * 100, 1)
+            evaluation.quality_summary = (
+                f"The AI system detected {tot_items} onions (Officer-Verified). "
+                f"{h_count} onions were classified as Healthy ({h_pct}%), "
+                f"{d_count} as Damaged ({d_pct}%), "
+                f"{r_count} as Rotten ({r_pct}%) and "
+                f"{s_count} as Sprouted ({s_pct}%). "
+                f"Based on official procurement grading standards, "
+                f"{evaluation.grade_a_count} onions were categorized as Grade A, "
+                f"{evaluation.urs_count} as URS and {evaluation.rejected_count} as Rejected."
+            )
+            if evaluation.uncertain_count:
+                u_pct = round((evaluation.uncertain_count / tot_items) * 100, 1)
+                evaluation.quality_summary += f" {evaluation.uncertain_count} onions ({u_pct}%) remained Uncertain."
 
     # Recalculate price estimation to guarantee data consistency
     total_onions = evaluation.total_onions or 1
@@ -736,7 +773,8 @@ def confirm_evaluation(eval_id):
                 "total_onions": evaluation.total_onions,
                 "grade_a_count": evaluation.grade_a_count,
                 "overall_result": evaluation.overall_result
-            }
+            },
+            commit=False
         )
 
         db.session.commit()
@@ -763,9 +801,13 @@ def update_payout(eval_id):
     Allows officer to enter or update the procured batch quantity and recalculate payout.
     Automatically regenerates the official PDF report with updated payout.
     """
+    user = get_current_user()
+    officer = user.officer_profile if user else None
     evaluation = db.session.get(Evaluation, eval_id)
     if not evaluation:
         return jsonify({"success": False, "error": "Evaluation record not found."}), 404
+    if not officer or evaluation.officer_id != officer.id:
+        return jsonify({"success": False, "error": "Access denied. You can only update your own evaluations."}), 403
 
     payload = request.get_json(silent=True) or request.form or {}
     quantity_input = payload.get("quantity_quintals")
@@ -788,18 +830,27 @@ def update_payout(eval_id):
         except (ValueError, TypeError):
             pass
 
-    # Recalculate price estimation
+    # Recalculate price estimation (preserve custom URS multiplier if previously applied or supplied)
     total_onions = evaluation.total_onions or 1
     ga_pct = round((evaluation.grade_a_count / total_onions) * 100, 1)
     urs_pct = round((evaluation.urs_count / total_onions) * 100, 1)
     rej_pct = round((evaluation.rejected_count / total_onions) * 100, 1)
+
+    urs_multiplier = payload.get("urs_multiplier")
+    if urs_multiplier is None:
+        urs_multiplier = payload.get("urs_factor")
+    if urs_multiplier is None and urs_pct > 0 and evaluation.quality_score is not None:
+        inferred = (float(evaluation.quality_score) - ga_pct) / urs_pct
+        if 0.0 <= inferred <= 1.0:
+            urs_multiplier = round(inferred, 4)
 
     price_calc = PriceEngine.calculate_price_estimation(
         grade_a_pct=ga_pct,
         urs_pct=urs_pct,
         rejected_pct=rej_pct,
         modal_price=evaluation.mandi_modal_price,
-        quantity_quintals=evaluation.quantity_quintals
+        quantity_quintals=evaluation.quantity_quintals,
+        urs_multiplier=urs_multiplier
     )
     evaluation.quality_score = price_calc["quality_score_pct"]
     evaluation.estimated_price_per_quintal = price_calc["estimated_price_per_quintal"]
@@ -813,6 +864,16 @@ def update_payout(eval_id):
             if evaluation.report:
                 evaluation.report.pdf_path = pdf_fp
                 evaluation.report.file_size_bytes = pdf_size
+
+        # Keep ProcurementTransaction synchronized with updated payout/quantity
+        if evaluation.transaction:
+            evaluation.transaction.quantity_quintals = evaluation.quantity_quintals or 0.0
+            evaluation.transaction.market_price = evaluation.mandi_modal_price
+            evaluation.transaction.estimated_rate_per_quintal = evaluation.estimated_price_per_quintal
+            evaluation.transaction.total_payout = evaluation.total_payout or 0.0
+            if evaluation.report:
+                evaluation.transaction.pdf_path = evaluation.report.pdf_path
+
         # Sync updated physical quantity to Inventory
         from backend.services.predictive_inventory_service import PredictiveInventoryService
         PredictiveInventoryService.sync_evaluation_to_inventory(evaluation, commit=False)
@@ -834,11 +895,16 @@ def update_payout(eval_id):
 @login_required
 @role_required("officer")
 def get_reports():
+    user = get_current_user()
+    officer = user.officer_profile if user else None
+    if not officer:
+        return jsonify({"success": False, "error": "Officer profile not found."}), 404
+
     search = request.args.get("search", "").strip()
     grade = request.args.get("grade", "").strip()
     lang = request.args.get("language", "").strip() or request.args.get("lang", "").strip()
 
-    query = Evaluation.query.filter_by(status="confirmed")
+    query = Evaluation.query.filter_by(status="confirmed", officer_id=officer.id)
 
     if search:
         query = query.join(FarmerProfile).join(User).filter(
@@ -910,7 +976,11 @@ def update_inventory_batch_quantity():
     if not batch_id or quantity is None:
         return jsonify({"success": False, "error": "Batch ID and quantity are required."}), 400
 
+    from backend.models.inventory import InventoryItem
     from backend.services.predictive_inventory_service import PredictiveInventoryService
+    inv_item = InventoryItem.query.filter_by(batch_id=batch_id).first()
+    if inv_item and inv_item.officer_id and inv_item.officer_id != officer.id:
+        return jsonify({"success": False, "error": "Access denied. Batch belongs to another procurement center."}), 403
     res = PredictiveInventoryService.update_batch_quantity(batch_id, quantity, unit)
     status_code = 200 if res.get("success") else 400
     return jsonify(res), status_code
@@ -938,7 +1008,11 @@ def record_inventory_dispatch():
     if not batch_id or quantity_kg is None:
         return jsonify({"success": False, "error": "Batch ID and quantity_kg are required."}), 400
 
+    from backend.models.inventory import InventoryItem
     from backend.services.predictive_inventory_service import PredictiveInventoryService
+    inv_item = InventoryItem.query.filter_by(batch_id=batch_id).first()
+    if inv_item and inv_item.officer_id and inv_item.officer_id != officer.id:
+        return jsonify({"success": False, "error": "Access denied. Batch belongs to another procurement center."}), 403
     res = PredictiveInventoryService.record_dispatch(batch_id, quantity_kg, reason, destination)
     status_code = 200 if res.get("success") else 400
     return jsonify(res), status_code

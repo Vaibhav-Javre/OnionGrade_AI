@@ -33,7 +33,7 @@ class Config:
 
     # AI Model Paths
     DETECTION_MODEL = os.getenv("DETECTION_MODEL", "models/Yolo26.pt")
-    CLASSIFICATION_MODEL = os.getenv("CLASSIFICATION_MODEL", "models/Classification.onnx")
+    CLASSIFICATION_MODEL = os.getenv("CLASSIFICATION_MODEL", "models/Best_Classification.onnx")
     
     DETECTION_MODEL_PATH = os.path.join(BASE_DIR, DETECTION_MODEL)
     CLASSIFICATION_MODEL_PATH = os.path.join(BASE_DIR, CLASSIFICATION_MODEL)
@@ -44,7 +44,7 @@ class Config:
     CLASSIFIER_CONFIDENCE_THRESHOLD = float(os.getenv("CLASSIFIER_CONFIDENCE_THRESHOLD", "0.50"))
     MOCK_AI_MODE = os.getenv("MOCK_AI_MODE", "False").lower() in ("true", "1", "t")
 
-    # Quality classes order matches Keras classifier output
+    # Quality classes order matches YOLO11n-cls ONNX classifier output
     QUALITY_CLASSES: ClassVar[list[str]] = ["Damaged", "Healthy", "Rotten", "Sprouted"]
 
     # Grading mapping:

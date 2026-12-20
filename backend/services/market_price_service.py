@@ -240,8 +240,13 @@ class MarketPriceService:
         if now - MarketPriceService._last_fetch_timestamp < Config.MARKET_CACHE_TTL_SECONDS:
             return
 
-        if MarketPriceService._is_syncing:
-            return
+        if not hasattr(MarketPriceService, "_sync_lock"):
+            MarketPriceService._sync_lock = threading.Lock()
+
+        with MarketPriceService._sync_lock:
+            if MarketPriceService._is_syncing:
+                return
+            MarketPriceService._is_syncing = True
 
         try:
             app = current_app._get_current_object()
@@ -249,7 +254,6 @@ class MarketPriceService:
             app = None
 
         def run_sync():
-            MarketPriceService._is_syncing = True
             try:
                 if app:
                     with app.app_context():
@@ -280,10 +284,10 @@ class MarketPriceService:
                 records = data.get("records", [])
                 synced_count = 0
                 for item in records:
-                    mandi = item.get("market", "").strip()
-                    dist = item.get("district", "").strip()
-                    state_name = item.get("state", "").strip()
-                    variety_name = item.get("variety", "Onion").strip()
+                    mandi = str(item.get("market") or "").strip()
+                    dist = str(item.get("district") or "").strip()
+                    state_name = str(item.get("state") or "").strip()
+                    variety_name = str(item.get("variety") or "Onion").strip()
                     try:
                         modal = float(item.get("modal_price", 0))
                         min_p = float(item.get("min_price", 0)) or round(modal * 0.85, 1)

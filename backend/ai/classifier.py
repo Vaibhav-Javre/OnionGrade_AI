@@ -15,7 +15,7 @@ class OnionClassifier:
     OnionGrade AI Onion Quality Classifier using exported YOLO11n-cls ONNX model.
     
     Architecture: YOLO11n-cls (Classify)
-    Input Size: 224x224 (RGB, normalized [0.0, 1.0], NCHW)
+    Input Size: 320x320 (auto-detected from ONNX metadata; RGB, normalized [0.0, 1.0], NCHW)
     Classes:
         0: Damaged
         1: Healthy
@@ -27,7 +27,7 @@ class OnionClassifier:
     """
     _instance = None
     _yolo_model = None
-    _input_size = 224
+    _input_size = 320
     _class_names = {0: "Damaged", 1: "Healthy", 2: "Rotten", 3: "Sprouted"}
 
     def __new__(cls):
@@ -67,8 +67,16 @@ class OnionClassifier:
             print(f"[OnionClassifier] YOLO11n-cls loaded successfully! Class mapping: {self._class_names}")
 
             # Warm up inference once at startup so first request has zero cold-start delay
+            # Omit explicit imgsz on warmup so AutoBackend resolves the ONNX model's native input shape
             dummy = np.zeros((self._input_size, self._input_size, 3), dtype=np.uint8)
-            _ = self._yolo_model.predict(source=dummy, imgsz=self._input_size, verbose=False)
+            _ = self._yolo_model.predict(source=dummy, verbose=False)
+
+            model_imgsz = getattr(getattr(getattr(self._yolo_model, "predictor", None), "model", None), "imgsz", None)
+            if isinstance(model_imgsz, (list, tuple)) and len(model_imgsz) >= 1:
+                self._input_size = int(model_imgsz[0])
+            elif isinstance(model_imgsz, int) and model_imgsz > 0:
+                self._input_size = model_imgsz
+
             print(f"[OnionClassifier] Warm-up inference complete at imgsz={self._input_size}.")
         except Exception as e:
             print(f"[OnionClassifier] Error initializing YOLO model ({e}). Fallback mode active.")
@@ -101,9 +109,9 @@ class OnionClassifier:
                 # Run Ultralytics ONNX inference on the crop
                 # Preprocessing inside predict():
                 # - Convert BGR to RGB
-                # - Resize to 224 with aspect ratio handling
+                # - Resize to model input size (e.g. 320x320) with aspect ratio handling
                 # - Normalize to [0.0, 1.0] float32
-                # - Shape: (1, 3, 224, 224) NCHW
+                # - Shape: (1, 3, H, W) NCHW
                 res = self._yolo_model.predict(source=crop_bgr, imgsz=self._input_size, verbose=False)[0]
 
                 top_id = int(res.probs.top1)

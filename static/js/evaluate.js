@@ -102,11 +102,14 @@ function loadRecentFarmers() {
   fetchFarmers("");
 }
 
+let lastSearchedFarmers = [];
+
 function renderFarmerList(farmers) {
   const container = document.getElementById("farmerSearchResults");
   if (!container) return;
+  lastSearchedFarmers = farmers || [];
 
-  if (farmers.length === 0) {
+  if (lastSearchedFarmers.length === 0) {
     container.innerHTML = `
       <div style="padding: 1.5rem 1rem; text-align: center; color: #b91c1c; background: #fef2f2; border-radius: var(--radius-sm); border: 1px dashed #fca5a5;">
         <div style="font-weight: 800; font-size: 0.95rem; margin-bottom: 0.35rem;">
@@ -119,8 +122,8 @@ function renderFarmerList(farmers) {
     return;
   }
 
-  container.innerHTML = farmers.map(f => `
-    <div class="farmer-select-item" onclick='selectFarmer(${JSON.stringify(f)})' style="padding: 0.75rem 1rem; border-bottom: 1px solid var(--border-color); cursor: pointer; transition: background 0.15s ease; display: flex; justify-content: space-between; align-items: center;">
+  container.innerHTML = lastSearchedFarmers.map((f, idx) => `
+    <div class="farmer-select-item" onclick="selectFarmerByIndex(${idx})" style="padding: 0.75rem 1rem; border-bottom: 1px solid var(--border-color); cursor: pointer; transition: background 0.15s ease; display: flex; justify-content: space-between; align-items: center;">
       <div>
         <div style="font-weight: 700; color: var(--text-dark); font-size: 0.95rem;">${f.name}</div>
         <div style="font-size: 0.8rem; color: var(--text-muted);">${f.farmer_id} • 📞 ${f.phone}</div>
@@ -129,6 +132,11 @@ function renderFarmerList(farmers) {
       <button type="button" class="btn btn-sm btn-outline">Select →</button>
     </div>
   `).join("");
+}
+
+function selectFarmerByIndex(idx) {
+  const farmer = lastSearchedFarmers[idx];
+  if (farmer) selectFarmer(farmer);
 }
 
 function selectFarmer(farmer) {
@@ -692,6 +700,14 @@ async function confirmAndSubmitReport() {
 function resetEvaluation() {
   currentEvaluationId = null;
   currentEvaluationData = null;
+  selectedReportLanguage = "en";
+  const enRadio = document.querySelector('input[name="reportLanguage"][value="en"]');
+  if (enRadio) enRadio.checked = true;
+  const confirmBtn = document.getElementById("confirmReportBtn");
+  if (confirmBtn) {
+    confirmBtn.disabled = false;
+    confirmBtn.innerHTML = "✓ Confirm & Submit Report";
+  }
   clearAllSelectedImages();
   document.getElementById("evaluationReviewSection").style.display = "none";
   document.getElementById("evaluationWizard").style.display = "block";
@@ -767,8 +783,8 @@ function initPriceEngineUI(data) {
 
   // Price input override field
   const modalInput = document.getElementById("inputModalPriceOverride");
-  if (modalInput && currentPriceData.modal_price) {
-    modalInput.value = currentPriceData.modal_price;
+  if (modalInput) {
+    modalInput.value = currentPriceData.modal_price ? currentPriceData.modal_price : "";
   }
 
   // Quantity input field
@@ -895,8 +911,14 @@ function onUrsMultiplierChange() {
   const input = document.getElementById("inputUrsMultiplier");
   if (!input) return;
   let val = parseFloat(input.value);
-  if (isNaN(val) || val < 0) {
+  if (isNaN(val)) {
+    val = 0.8;
+  } else if (val < 0) {
     val = 0;
+    input.value = "0";
+  } else if (val > 1) {
+    val = 1;
+    input.value = "1";
   }
   currentPriceData.urs_multiplier = val;
   recalculatePriceEngine();
@@ -1479,6 +1501,7 @@ function renderHumanReviewTable() {
             <select class="form-control" style="width: 155px; height: 30px; font-size: 0.8rem; font-weight: 700; padding: 2px 6px; border: 1.5px solid ${d.is_overridden ? '#3b82f6' : (!isHigh && !d.is_confirmed ? '#f59e0b' : '#10b981')}; background: white; border-radius: 4px;"
                     onchange="onOfficerOverrideChange(${d.onion_number}, this.value)"
                     title="Select confirmed grade for bulb #${d.onion_number}">
+              ${d.current_class === "Uncertain" ? '<option value="Uncertain" selected>Uncertain (Review Needed)</option>' : ''}
               <option value="Healthy" ${d.current_class === "Healthy" ? "selected" : ""}>Healthy (Grade A)</option>
               <option value="Damaged" ${d.current_class === "Damaged" ? "selected" : ""}>Damaged (URS)</option>
               <option value="Rotten" ${d.current_class === "Rotten" ? "selected" : ""}>Rotten (Rejected)</option>
@@ -1614,7 +1637,7 @@ function recalculateEvaluationMetrics() {
       `<em>(Includes manual officer confirmations/overrides)</em>`;
   }
 
-  updatePriceCalculationUI();
+  recalculatePriceEngine();
 }
 
 
