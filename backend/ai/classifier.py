@@ -1,5 +1,7 @@
 import logging
 import os
+import threading
+
 import cv2
 import numpy as np
 
@@ -29,11 +31,15 @@ class OnionClassifier:
     _yolo_model = None
     _input_size = 320
     _class_names = {0: "Damaged", 1: "Healthy", 2: "Rotten", 3: "Sprouted"}
+    _lock = threading.Lock()
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._load_model()
+            with cls._lock:
+                if cls._instance is None:
+                    inst = super().__new__(cls)
+                    inst._load_model()
+                    cls._instance = inst
         return cls._instance
 
     @classmethod

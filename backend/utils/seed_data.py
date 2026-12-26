@@ -46,11 +46,15 @@ def seed_demo_data():
             user=gov_user
         )
 
-    # Sync transactions for any existing confirmed evaluations
+    # Sync transactions for any existing confirmed evaluations (single-query check for fast boot)
+    existing_txn_eval_ids = {
+        row[0] for row in db.session.query(ProcurementTransaction.evaluation_id).all()
+    }
     confirmed_evals = Evaluation.query.filter_by(status="confirmed").all()
     for ev in confirmed_evals:
-        if not ProcurementTransaction.query.filter_by(evaluation_id=ev.id).first():
+        if ev.id not in existing_txn_eval_ids:
             create_transaction_for_evaluation(ev, commit=False)
+            existing_txn_eval_ids.add(ev.id)
     db.session.commit()
 
     # Check if demo officer already exists (do not auto-approve newly registered non-demo officers)

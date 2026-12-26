@@ -128,11 +128,15 @@ def init_db(app):
                     PredictiveInventoryService,
                 )
 
+                existing_batches = {
+                    row[0] for row in db.session.query(InventoryItem.batch_id).all()
+                }
                 confirmed_evals = Evaluation.query.filter_by(status="confirmed").all()
                 for ce in confirmed_evals:
                     b_id = ce.report_id or f"ONR-{ce.id}"
-                    if not InventoryItem.query.filter_by(batch_id=b_id).first():
+                    if b_id not in existing_batches:
                         PredictiveInventoryService.sync_evaluation_to_inventory(ce, commit=False)
+                        existing_batches.add(b_id)
                 db.session.commit()
             except (SQLAlchemyError, OSError, ValueError, TypeError) as sync_err:
                 print(f"[DB Init Note] Inventory sync: {sync_err}")

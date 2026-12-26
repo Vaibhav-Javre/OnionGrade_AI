@@ -1,18 +1,17 @@
 import os
+import threading
 
 from flask import Flask, jsonify, render_template, request, session
 
-from backend.ai.classifier import OnionClassifier
-from backend.ai.detector import OnionDetector
 from backend.database.db import init_db
 from backend.routes.auth import auth_bp
+from backend.routes.evaluation_reports import evaluation_reports_bp
 from backend.routes.evidence import evidence_bp
 from backend.routes.farmer import farmer_bp
 from backend.routes.government import government_bp
 from backend.routes.market import market_bp
 from backend.routes.officer import officer_bp
 from backend.routes.reports import reports_bp
-from backend.routes.evaluation_reports import evaluation_reports_bp
 from backend.routes.views import views_bp
 from backend.utils.seed_data import seed_demo_data
 from config import Config
@@ -80,21 +79,32 @@ def create_app():
             return jsonify({"success": False, "error": "Internal server error."}), 500
         return render_template("base.html", error_title="500 - Server Error", error_message="An unexpected error occurred. Please try again."), 500
 
-    # Warm up models and seed data in application context
+    # Fast Health Check Endpoint (for Render health checks & keep-alive pings)
+    @app.route("/health", methods=["GET"])
+    def health_check():
+        return jsonify({"status": "ok", "service": "OnionGrade AI"}), 200
+
+    # Seed initial demo data cleanly without blocking startup on AI model loading
     with app.app_context():
         print("[OnionGrade AI] Initializing platform...")
-        # Preload AI models ONCE at startup per specification
-        try:
-            OnionDetector()
-            OnionClassifier()
-        except Exception as e:
-            print(f"[OnionGrade AI] Note on AI pre-load: {e}")
-
-        # Seed initial demo data
         try:
             seed_demo_data()
-        except Exception as e:
+        except (OSError, RuntimeError, ValueError) as e:
             print(f"[OnionGrade AI] Seed note: {e}")
+
+    # Optional non-blocking background AI warm-up (keeps page loads instant on boot)
+    if os.getenv("BACKGROUND_AI_WARMUP", "0").lower() in ("1", "true", "yes"):
+        def _bg_warmup():
+            with app.app_context():
+                try:
+                    from backend.ai.classifier import OnionClassifier
+                    from backend.ai.detector import OnionDetector
+                    OnionDetector()
+                    OnionClassifier()
+                except (OSError, RuntimeError, ValueError, ImportError) as e:
+                    print(f"[OnionGrade AI] Note on background AI warm-up: {e}")
+
+        threading.Thread(target=_bg_warmup, daemon=True, name="ai-warmup").start()
 
     return app
 
@@ -105,6 +115,6 @@ if __name__ == "__main__":
     debug_mode = os.environ.get("FLASK_DEBUG", "0").lower() in ("1", "true", "yes")
     try:
         app.run(host="0.0.0.0", port=port, debug=debug_mode, use_reloader=False, threaded=True)
-    except Exception as e:
+    except OSError:
         import traceback
         traceback.print_exc()

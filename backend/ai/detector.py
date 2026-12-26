@@ -1,4 +1,5 @@
 import os
+import threading
 
 import cv2
 
@@ -8,11 +9,15 @@ from config import Config
 class OnionDetector:
     _instance = None
     _model = None
+    _lock = threading.Lock()
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._load_model()
+            with cls._lock:
+                if cls._instance is None:
+                    inst = super().__new__(cls)
+                    inst._load_model()
+                    cls._instance = inst
         return cls._instance
 
     def _load_model(self):
